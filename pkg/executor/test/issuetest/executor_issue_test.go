@@ -839,3 +839,34 @@ func TestIssue66753(t *testing.T) {
 	tk.MustQuery("SELECT v, updated_at, updated_hour FROM t_tz_idx IGNORE INDEX(idx_v2) WHERE id = 1").
 		Check(testkit.Rows("3 2026-03-05 22:35:40.500 2026-03-05 22:00:00"))
 }
+
+func TestIssue73903(t *testing.T) {
+	store := testkit.CreateMockStore(t)
+	tk := testkit.NewTestKit(t, store)
+	tk.Session().GetSessionVars().ConnectionID = 73903
+	tk.MustExec("use test")
+	tk.MustExec("create table t (a int, b int, c int, primary key (a, b) nonclustered)")
+	tk.MustExec("insert into t values (1, 1, 1), (2, 2, 2)")
+	// set tidb_snapshot will fail without this
+	tk.MustExec(`replace into mysql.tidb(variable_name, variable_value) values ('tikv_gc_safe_point', '20240131-00:00:00.000 +0800')`)
+	time.Sleep(100 * time.Millisecond)
+	snapshot := tk.MustQuery("select now(6)").Rows()[0][0].(string)
+	time.Sleep(100 * time.Millisecond)
+	// TRUNCATE gives the table a new ID, so the latest schema no longer has the snapshot's table.
+	tk.MustExec("truncate table t")
+
+	tk.MustExec("set session transaction_isolation = 'READ-COMMITTED'")
+	checkUsesPrimary := func(sql string) {
+		tk.MustUseIndex(sql, "PRIMARY")
+		tk.MustQuery("show warnings").Check(testkit.Rows())
+		tk.MustQuery(sql + " order by a").Check(testkit.Rows("1 1 1", "2 2 2"))
+	}
+
+	tk.MustExec("set session tidb_snapshot = '" + snapshot + "'")
+	checkUsesPrimary("select /*+ use_index(t, `primary`) */ * from t")
+	tk.MustUseIndex("select * from t where a = 1 and b = 1", "PRIMARY")
+	tk.MustQuery("select * from t where a = 1 and b = 1").Check(testkit.Rows("1 1 1"))
+	tk.MustExec("set session tidb_snapshot = ''")
+
+	checkUsesPrimary("select /*+ use_index(t, `primary`) */ * from t as of timestamp '" + snapshot + "'")
+}
