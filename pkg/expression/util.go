@@ -2401,7 +2401,18 @@ func JoinKeyCollationCompatible(eq *ScalarFunction, col *Column) bool {
 		return true
 	}
 	_, comparisonCollation := eq.CharsetAndCollation()
-	return collate.CompatibleCollate(comparisonCollation, col.RetType.GetCollate())
+	keyCollation := col.RetType.GetCollate()
+	if collate.CompatibleCollate(comparisonCollation, keyCollation) {
+		return true
+	}
+	// Uniqueness only needs one direction: values equal under the comparison
+	// collation must also be equal under the key collation. A binary comparison
+	// collation compares the raw data, so it refines every key collation when it
+	// is NO PAD, and every PAD SPACE key collation when it ignores trailing spaces.
+	if collate.IsBinCollation(comparisonCollation) {
+		return !collate.IsPadSpaceCollation(comparisonCollation) || collate.IsPadSpaceCollation(keyCollation)
+	}
+	return false
 }
 
 // ExtractColumnsFromColOpCol is to extract columns from col op col condition.

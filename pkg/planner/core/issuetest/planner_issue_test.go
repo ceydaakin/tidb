@@ -1010,6 +1010,34 @@ ORDER BY t1.a, t2.a, t3.a, var`
 		tk.MustQuery("execute s using @p").Check(testkit.Rows("1", "2", "3"))
 		tk.MustQuery("select @@last_plan_from_cache").Check(testkit.Rows("1"))
 	})
+
+	// issue-73915: a _bin comparison collation refines a PAD SPACE unique key's
+	// collation, so the key stays unique under the join and r can be eliminated.
+	{
+		tk := prepareSharedTestKit(t)
+		tk.MustExec("drop table if exists l, r_ci, r_uci, r_nopad")
+		tk.MustExec("create table l (id int primary key, s varchar(16) collate utf8mb4_bin not null, s0900 varchar(16) collate utf8mb4_0900_bin not null)")
+		tk.MustExec("create table r_ci (id int primary key, s varchar(16) collate utf8mb4_general_ci not null, unique key uk_s(s))")
+		tk.MustExec("create table r_uci (id int primary key, s varchar(16) collate utf8mb4_unicode_ci not null, unique key uk_s(s))")
+		tk.MustExec("create table r_nopad (id int primary key, s varchar(16) collate utf8mb4_0900_ai_ci not null, unique key uk_s(s))")
+		tk.MustExec("insert into l values (1, 'a', 'a')")
+		tk.MustExec("insert into r_ci values (1, 'A')")
+		tk.MustExec("insert into r_uci values (1, 'A')")
+		// Distinct under NO PAD utf8mb4_0900_ai_ci, equal under PAD SPACE utf8mb4_bin.
+		tk.MustExec("insert into r_nopad values (1, 'a'), (2, 'a ')")
+		for _, sql := range []string{
+			"select l.id from l left join r_ci r on l.s = r.s where l.id = 1",
+			"select l.id from l left join r_uci r on l.s = r.s where l.id = 1",
+			"select l.id from l left join r_ci r on l.s0900 = r.s where l.id = 1",
+		} {
+			plan := fmt.Sprint(tk.MustQuery("explain format='brief' " + sql).Rows())
+			require.NotContains(t, plan, "Join", sql)
+			tk.MustQuery(sql).Check(testkit.Rows("1"))
+		}
+		sql := "select l.id from l left join r_nopad r on l.s = r.s where l.id = 1"
+		require.Contains(t, fmt.Sprint(tk.MustQuery("explain format='brief' "+sql).Rows()), "Join", sql)
+		tk.MustQuery(sql).Check(testkit.Rows("1", "1"))
+	}
 }
 
 func TestOnlyFullGroupCantFeelUnaryConstant(t *testing.T) {
