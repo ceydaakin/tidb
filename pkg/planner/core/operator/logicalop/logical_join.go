@@ -1278,7 +1278,11 @@ func (p *LogicalJoin) pushDownTopNToChild(topN *LogicalTopN, idx int) (base.Logi
 		innerJoinKey := make([]*expression.Column, 0, len(p.EqualConditions))
 		isNullEQ := false
 		for _, eqCond := range p.EqualConditions {
-			innerJoinKey = append(innerJoinKey, eqCond.GetArgs()[1].(*expression.Column))
+			innerKey := eqCond.GetArgs()[1].(*expression.Column)
+			if !expression.JoinKeyCollationCompatible(eqCond, innerKey) {
+				continue
+			}
+			innerJoinKey = append(innerJoinKey, innerKey)
 			if eqCond.FuncName.L == ast.NullEQ {
 				isNullEQ = true
 			}
@@ -1296,7 +1300,11 @@ func (p *LogicalJoin) pushDownTopNToChild(topN *LogicalTopN, idx int) (base.Logi
 		innerJoinKey := make([]*expression.Column, 0, len(p.EqualConditions))
 		isNullEQ := false
 		for _, eqCond := range p.EqualConditions {
-			innerJoinKey = append(innerJoinKey, eqCond.GetArgs()[0].(*expression.Column))
+			innerKey := eqCond.GetArgs()[0].(*expression.Column)
+			if !expression.JoinKeyCollationCompatible(eqCond, innerKey) {
+				continue
+			}
+			innerJoinKey = append(innerJoinKey, innerKey)
 			if eqCond.FuncName.L == ast.NullEQ {
 				isNullEQ = true
 			}

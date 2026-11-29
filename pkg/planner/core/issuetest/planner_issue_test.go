@@ -1010,6 +1010,24 @@ ORDER BY t1.a, t2.a, t3.a, var`
 		tk.MustQuery("execute s using @p").Check(testkit.Rows("1", "2", "3"))
 		tk.MustQuery("select @@last_plan_from_cache").Check(testkit.Rows("1"))
 	})
+
+	// issue-73914-outer-join-topn-pushdown-ignores-join-collation
+	testkit.RunTestUnderCascades(t, func(t *testing.T, tk *testkit.TestKit, cascades, caller string) {
+		resetTestDB(t, tk)
+		// The binary unique key allows both 'A' and 'a', and the case-insensitive join
+		// matches both, so r is not unique on the join key and the LIMIT must stay above the join.
+		tk.MustExec("create table l (id int primary key, s varchar(10) collate utf8mb4_general_ci)")
+		tk.MustExec("create table r (s varchar(10) collate utf8mb4_bin not null unique)")
+		tk.MustExec("insert into l values (1, 'a')")
+		tk.MustExec("insert into r values ('A'), ('a')")
+		tk.MustQuery("select /* issue:73914 */ l.id from l left join r on l.s collate utf8mb4_general_ci = r.s order by l.id limit 1").Check(testkit.Rows("1"))
+		tk.MustQuery("select /* issue:73914 */ l.id from l left join r on l.s collate utf8mb4_general_ci = r.s order by l.id limit 1 offset 1").Check(testkit.Rows("1"))
+		tk.MustQuery("select /* issue:73914 */ count(*) from (select l.id, r.s from l left join r on l.s collate utf8mb4_general_ci = r.s order by l.id limit 1) t").Check(testkit.Rows("1"))
+		tk.MustQuery("select /* issue:73914 */ l.id from r right join l on r.s = l.s collate utf8mb4_general_ci order by l.id limit 1").Check(testkit.Rows("1"))
+		tk.MustQuery("select /* issue:73914 */ l.id from r right join l on r.s = l.s collate utf8mb4_general_ci order by l.id limit 1 offset 1").Check(testkit.Rows("1"))
+		// a join compared under the key's own collation still pushes the whole LIMIT down
+		tk.MustQuery("select /* issue:73914 */ l.id from l left join r on l.s collate utf8mb4_bin = r.s order by l.id limit 1").Check(testkit.Rows("1"))
+	})
 }
 
 func TestOnlyFullGroupCantFeelUnaryConstant(t *testing.T) {
