@@ -169,9 +169,16 @@ func GetPhysID(tblInfo *model.TableInfo, idx *int) int64 {
 	return tblInfo.ID
 }
 
+// matchPartitionNames reports whether pid, decoded from a global index value,
+// belongs to the table's current partitions and, when given, to partitionNames.
 func matchPartitionNames(pid int64, partitionNames []ast.CIStr, pi *model.PartitionInfo) bool {
 	if len(partitionNames) == 0 {
-		return true
+		// A transaction may read the global index at a snapshot older than its
+		// schema (e.g. after TRUNCATE PARTITION finished), so the entry can
+		// point to a partition that no longer exists. Partitions added or
+		// dropped by an in-flight DDL are still known here; IDsInDDLToIgnore
+		// filters those separately.
+		return isKnownPartitionID(pid, pi)
 	}
 	defs := pi.Definitions
 	for i := range defs {
@@ -187,6 +194,13 @@ func matchPartitionNames(pid int64, partitionNames []ast.CIStr, pi *model.Partit
 		}
 	}
 	return false
+}
+
+func isKnownPartitionID(pid int64, pi *model.PartitionInfo) bool {
+	hasID := func(def model.PartitionDefinition) bool { return def.ID == pid }
+	return slices.ContainsFunc(pi.Definitions, hasID) ||
+		slices.ContainsFunc(pi.AddingDefinitions, hasID) ||
+		slices.ContainsFunc(pi.DroppingDefinitions, hasID)
 }
 
 // Recreated based on Init, change baseExecutor fields also

@@ -1495,6 +1495,37 @@ func TestTruncatePartitionWithGlobalIndex(t *testing.T) {
 	tk.MustQuery(`explain format='brief' select c from test_global use index(idx_c) where c = 15`).CheckContain("Point_Get")
 }
 
+// TestGlobalIndexPointGetAfterTruncatePartitionInTxn covers issue 73949: a
+// transaction whose snapshot predates a finished TRUNCATE PARTITION, but which
+// sees the post-truncate schema, must not return rows of the truncated
+// partition through global index (Batch)PointGet.
+func TestGlobalIndexPointGetAfterTruncatePartitionInTxn(t *testing.T) {
+	store := testkit.CreateMockStore(t)
+	tk := testkit.NewTestKit(t, store)
+	tk.MustExec("use test")
+	tk.MustExec("create table anchor (id int primary key)")
+	tk.MustExec("insert into anchor values (1)")
+	tk.MustExec(`create table t (a int not null, b int not null, unique key ug (b) global)
+	partition by hash(a) partitions 2`)
+	tk.MustExec("insert into t values (1, 101), (3, 102), (2, 201), (4, 202)")
+
+	tk1 := testkit.NewTestKit(t, store)
+	tk1.MustExec("use test")
+	tk1.MustExec("begin pessimistic")
+	tk1.MustQuery("select * from anchor").Check(testkit.Rows("1"))
+
+	tk.MustExec("alter table t truncate partition p1")
+
+	tk1.MustQuery("explain format='brief' select a, b from t where b = 101").CheckContain("Point_Get")
+	tk1.MustQuery("explain format='brief' select a, b from t where b in (101, 201)").CheckContain("Batch_Point_Get")
+	tk1.MustQuery("select a, b from t ignore index(ug) where b = 101").Check(testkit.Rows())
+	tk1.MustQuery("select a, b from t where b = 101").Check(testkit.Rows())
+	tk1.MustQuery("select a, b from t where b in (101, 102)").Check(testkit.Rows())
+	tk1.MustQuery("select a, b from t where b in (101, 201)").Check(testkit.Rows("2 201"))
+	tk1.MustQuery("select a, b from t where b = 201").Check(testkit.Rows("2 201"))
+	tk1.MustExec("rollback")
+}
+
 func TestGlobalIndexUpdateInTruncatePartition(t *testing.T) {
 	store := testkit.CreateMockStore(t)
 	tk := testkit.NewTestKit(t, store)
