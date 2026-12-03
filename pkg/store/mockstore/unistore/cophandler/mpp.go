@@ -16,6 +16,7 @@ package cophandler
 
 import (
 	"context"
+	"math"
 	"sync"
 	"time"
 
@@ -279,9 +280,15 @@ func (b *mppExecBuilder) buildLimit(pb *tipb.Limit) (*limitExec, error) {
 	if err != nil {
 		return nil, err
 	}
+	limit := pb.GetLimit()
+	// Same as buildTopN: a Limit with partition_by limits each partition, not the whole
+	// input, so unistore must not truncate here.
+	if len(pb.PartitionBy) > 0 {
+		limit = math.MaxUint64
+	}
 	exec := &limitExec{
 		baseMPPExec: baseMPPExec{sctx: b.sctx, mppCtx: b.mppCtx, fieldTypes: child.getFieldTypes(), children: []mppExec{child}},
-		limit:       pb.GetLimit(),
+		limit:       limit,
 	}
 	return exec, nil
 }
@@ -374,6 +381,13 @@ func (b *mppExecBuilder) buildTopN(pb *tipb.TopN) (mppExec, error) {
 
 	// When using paging protocol, if paging size < topN limit, the topN exec degenerate to do nothing.
 	if b.paging != nil && b.pagingSize < pb.Limit {
+		exec.dummy = true
+	}
+	// A TopN with partition_by keeps the top N rows of each partition (derived from a
+	// window function, see LogicalSelection.DeriveTopN). Unistore does not implement it,
+	// so pass all rows through and let the Window and Selection above filter them.
+	// Keeping only N rows of the whole input drops rows of later partitions.
+	if len(pb.PartitionBy) > 0 {
 		exec.dummy = true
 	}
 

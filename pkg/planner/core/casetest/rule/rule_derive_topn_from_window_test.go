@@ -77,5 +77,22 @@ func TestDerivedTopNSuite(t *testing.T) {
 					`  └─TableReader root  data:TableFullScan`,
 					`    └─TableFullScan cop[tikv] table:t3 keep order:false, stats:pseudo`))
 		})
+
+		t.Run("TestDerivedTopNPartitionByKeepsAllRows", func(t *testing.T) {
+			tk.MustExec("set tidb_enforce_mpp=0")
+			tk.MustExec("set @@session.tidb_allow_mpp=OFF")
+			tk.MustExec("drop table if exists t74037")
+			tk.MustExec("create table t74037(a int not null, b int not null, c int, primary key(a, b) clustered)")
+			tk.MustExec("insert into t74037 values (1,1,10),(1,2,20),(1,3,30),(2,1,40),(2,2,50),(2,3,60)")
+			// The derived TopN/Limit carries partition by a, so the coprocessor must keep up to
+			// 2 rows of each partition, not 2 rows in total.
+			topNQuery := `select /* issue:74037 */ a, b, c, rn from (select a, b, c, row_number() over (partition by a order by b) as rn from t74037) x where rn <= 2 order by a, b`
+			limitQuery := `select /* issue:74037 */ a, count(*) from (select a, row_number() over (partition by a) as rn from t74037) x where rn <= 2 group by a order by a`
+			for _, deriveTopN := range []string{"0", "1"} {
+				tk.MustExec("set tidb_opt_derive_topn=" + deriveTopN)
+				tk.MustQuery(topNQuery).Check(testkit.Rows("1 1 10 1", "1 2 20 2", "2 1 40 1", "2 2 50 2"))
+				tk.MustQuery(limitQuery).Check(testkit.Rows("1 2", "2 2"))
+			}
+		})
 	})
 }
