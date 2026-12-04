@@ -388,6 +388,14 @@ select avg(distinct b), count(a), sum(b) from t group by date_format(d,'%Y'),c o
 explain format='plan_tree' select date_format(d,'%Y') as df, sum(a), count(b), count(distinct c) from t group by date_format(d,'%Y');
 explain format='plan_tree' select d, a, count(*), count(b), count(distinct c) from t group by d, a;
 explain format='plan_tree' select d, sum(a), count(b), avg(distinct c) from t group by d;
+## #74137: sum/avg(distinct) over a non-numeric argument must not group by its raw value
+drop table if exists t74137;
+create table t74137(id int primary key, g int, s varchar(10));
+insert into t74137 values (1, 1, '1'), (2, 1, '1.0'), (3, 1, '3');
+select g, sum(distinct s), count(*) from t74137 group by g;
+select g, avg(distinct s), count(*) from t74137 group by g;
+select g, count(distinct s), count(*) from t74137 group by g;
+drop table t74137;
 
 set @@tidb_opt_skew_distinct_agg=DEFAULT;
 

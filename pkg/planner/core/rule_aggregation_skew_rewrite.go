@@ -22,6 +22,7 @@ import (
 	"github.com/pingcap/tidb/pkg/parser/ast"
 	"github.com/pingcap/tidb/pkg/planner/core/base"
 	"github.com/pingcap/tidb/pkg/planner/core/operator/logicalop"
+	"github.com/pingcap/tidb/pkg/types"
 	"github.com/pingcap/tidb/pkg/util/intset"
 )
 
@@ -68,7 +69,7 @@ func (a *SkewDistinctAggRewriter) rewriteSkewDistinctAgg(agg *logicalop.LogicalA
 		if nDistinct > 1 {
 			return nil
 		}
-		if !a.isQualifiedAgg(aggFunc) {
+		if !a.isQualifiedAgg(agg.SCtx().GetExprCtx().GetEvalCtx(), aggFunc) {
 			return nil
 		}
 	}
@@ -245,7 +246,7 @@ func (a *SkewDistinctAggRewriter) rewriteSkewDistinctAgg(agg *logicalop.LogicalA
 	return proj
 }
 
-func (*SkewDistinctAggRewriter) isQualifiedAgg(aggFunc *aggregation.AggFuncDesc) bool {
+func (*SkewDistinctAggRewriter) isQualifiedAgg(evalCtx expression.EvalContext, aggFunc *aggregation.AggFuncDesc) bool {
 	if aggFunc.Mode != aggregation.CompleteMode {
 		return false
 	}
@@ -259,6 +260,14 @@ func (*SkewDistinctAggRewriter) isQualifiedAgg(aggFunc *aggregation.AggFuncDesc)
 				return false
 			}
 		}
+	}
+
+	// The rewrite deduplicates the distinct argument by grouping on its raw value,
+	// while sum/avg deduplicate its numeric value. Both only agree for numeric
+	// arguments: '1' and '1.0' are different group keys but the same number (#74137).
+	if aggFunc.HasDistinct && (aggFunc.Name == ast.AggFuncSum || aggFunc.Name == ast.AggFuncAvg) &&
+		!types.IsTypeNumeric(aggFunc.Args[0].GetType(evalCtx).GetType()) {
+		return false
 	}
 
 	switch aggFunc.Name {
