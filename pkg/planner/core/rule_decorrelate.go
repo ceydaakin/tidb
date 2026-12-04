@@ -310,7 +310,17 @@ func (s *DecorrelateSolver) optimize(ctx context.Context, p base.LogicalPlan, gr
 			}
 			// step2: when it can be substituted all, we then just do the de-correlation (apply conditions included).
 			for i, expr := range proj.Exprs {
-				proj.Exprs[i] = expr.Decorrelate(outerSchema)
+				expr = expr.Decorrelate(outerSchema)
+				// Above a left outer join the expression is also evaluated on null-extended rows,
+				// where it yields NULL, so it must not keep a NOT NULL type (e.g. `count(*) + 0`).
+				// Otherwise `IS NULL` over it is folded to false.
+				if sf, ok := expr.(*expression.ScalarFunction); ok && apply.JoinType == base.LeftOuterJoin && mysql.HasNotNullFlag(sf.RetType.GetFlag()) {
+					sf = sf.Clone().(*expression.ScalarFunction)
+					sf.RetType = sf.RetType.Clone()
+					sf.RetType.DelFlag(mysql.NotNullFlag)
+					expr = sf
+				}
+				proj.Exprs[i] = expr
 			}
 			apply.Decorrelate(outerSchema)
 

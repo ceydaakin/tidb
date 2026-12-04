@@ -1010,6 +1010,30 @@ ORDER BY t1.a, t2.a, t3.a, var`
 		tk.MustQuery("execute s using @p").Check(testkit.Rows("1", "2", "3"))
 		tk.MustQuery("select @@last_plan_from_cache").Check(testkit.Rows("1"))
 	})
+
+	// issue-74095-decorrelated-agg-expr-nullability
+	{
+		tk := prepareSharedTestKit(t)
+		tk.MustExec("create table n(k int)")
+		tk.MustExec("create table i(w int, v int)")
+		tk.MustExec("insert into n values (1)")
+		tk.MustQuery("select /* issue:74095 */ s, s is null from (select (select count(*) + 0 from i where i.w = n.k having max(i.v) is not null) as s from n) q").
+			Check(testkit.Rows("<nil> 1"))
+		tk.MustQuery("select /* issue:74095 */ n.k from n where (select count(*) + 0 from i where i.w = n.k having max(i.v) is not null) is null").
+			Check(testkit.Rows("1"))
+		tk.MustQuery("select /* issue:74095 */ n.k from n where (select count(v) - count(*) from i where i.w = n.k having max(i.v) is not null) is null").
+			Check(testkit.Rows("1"))
+
+		tk.MustExec("create table o(g int)")
+		tk.MustExec("create table ii(j int, v int)")
+		tk.MustExec("insert into o values (1)")
+		tk.MustQuery("select /* issue:74095 */ l.c1, l.c1 is null from o left join lateral (select count(*) + 0 as c1 from ii where ii.j = o.g group by ii.j) l on true").
+			Check(testkit.Rows("<nil> 1"))
+		tk.MustQuery("select /* issue:74095 */ o.g from o left join lateral (select count(*) + 0 as c1 from ii where ii.j = o.g group by ii.j) l on true where l.c1 is null").
+			Check(testkit.Rows("1"))
+		tk.MustQuery("select /* issue:74095 */ o.g from o left join lateral (select count(*) + 0 as c1 from ii where ii.j = o.g group by ii.j) l on true where l.c1 is not null").
+			Check(testkit.Rows())
+	}
 }
 
 func TestOnlyFullGroupCantFeelUnaryConstant(t *testing.T) {
