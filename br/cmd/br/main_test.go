@@ -138,3 +138,18 @@ func TestRawAndTxnRestoreRejectRename(t *testing.T) {
 		})
 	}
 }
+
+func TestRestoreInfoSchemaDBNamesIncludeRenameTargets(t *testing.T) {
+	cfg := task.RestoreConfig{}
+	cfg.Schemas = map[string]struct{}{"`bug_src2`": {}}
+	cfg.Rename = []string{"bug_src2:bug_dst2", "bug_src2.t:Other_DB.t2"}
+
+	dbNames, err := restoreInfoSchemaDBNames(&cfg)
+	require.NoError(t, err)
+	require.ElementsMatch(t, []string{"bug_src2", "bug_dst2", "Other_DB"}, dbNames)
+
+	cfg.Rename = nil
+	dbNames, err = restoreInfoSchemaDBNames(&cfg)
+	require.NoError(t, err)
+	require.Equal(t, []string{"bug_src2"}, dbNames)
+}

@@ -10,6 +10,7 @@ import (
 	berrors "github.com/pingcap/tidb/br/pkg/errors"
 	"github.com/pingcap/tidb/br/pkg/gluetidb"
 	"github.com/pingcap/tidb/br/pkg/gluetikv"
+	"github.com/pingcap/tidb/br/pkg/restore/nameroute"
 	"github.com/pingcap/tidb/br/pkg/summary"
 	"github.com/pingcap/tidb/br/pkg/task"
 	taskrepo "github.com/pingcap/tidb/br/pkg/task/repo"
@@ -79,9 +80,9 @@ func runRestoreCommand(command *cobra.Command, cmdName string) error {
 	defer gctuner.GlobalMemoryLimitTuner.EnableAdjustMemoryLimit()
 
 	if len(cfg.Schemas) > 0 {
-		extraDBNames := make([]string, 0, len(cfg.Schemas))
-		for schema := range cfg.Schemas {
-			extraDBNames = append(extraDBNames, utils.UnquoteName(schema))
+		extraDBNames, err := restoreInfoSchemaDBNames(&cfg)
+		if err != nil {
+			return errors.Trace(err)
 		}
 		filter := gluetidb.FilterLoadSpecifiedDBAndSysDBs(extraDBNames)
 		restore := setTiDBGlueDBFilter(filter)
@@ -93,6 +94,26 @@ func runRestoreCommand(command *cobra.Command, cmdName string) error {
 		return errors.Trace(err)
 	}
 	return nil
+}
+
+// restoreInfoSchemaDBNames returns the databases BR's domain must load for a
+// db/table restore: the source databases plus every --rename target schema.
+// Without the targets, the schema diffs that create renamed objects are
+// skipped and BR cannot find the tables it just created (#74115).
+func restoreInfoSchemaDBNames(cfg *task.RestoreConfig) ([]string, error) {
+	router, err := nameroute.Parse(cfg.Rename)
+	if err != nil {
+		return nil, errors.Annotate(err, "invalid restore rename configuration")
+	}
+	rules := router.Rules()
+	dbNames := make([]string, 0, len(cfg.Schemas)+len(rules))
+	for schema := range cfg.Schemas {
+		dbNames = append(dbNames, utils.UnquoteName(schema))
+	}
+	for _, rule := range rules {
+		dbNames = append(dbNames, rule.Target.Schema.O)
+	}
+	return dbNames, nil
 }
 
 // print workaround when we met not fresh or incompatible cluster error on full cluster restore
