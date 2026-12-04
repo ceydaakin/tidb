@@ -1845,6 +1845,14 @@ func (p *LogicalJoin) updateEQCond() {
 					eqCond = expression.NewFunctionInternal(p.SCtx().GetExprCtx(), ast.EQ, types.NewFieldType(mysql.TypeTiny), lKey, rKey)
 					eqSf = eqCond.(*expression.ScalarFunction)
 				}
+				if isNA && !expression.IsEQCondFromIn(eqSf) {
+					// NA keys come from `[not] in (subq)`. When a key was moved into a child projection, the new
+					// projection column lost the InOperand mark, so the rebuilt `eq` is no longer recognized as an
+					// IN condition. Apply evaluates NA keys as other conditions through EvalBool, which then treats
+					// a NULL comparison as false instead of NULL (#74096).
+					eqSf = expression.NewFunctionInternal(p.SCtx().GetExprCtx(), ast.EQ, types.NewFieldType(mysql.TypeTiny),
+						markColumnInOperand(eqSf.GetArgs()[0]), markColumnInOperand(eqSf.GetArgs()[1])).(*expression.ScalarFunction)
+				}
 				if keepAsOtherCond {
 					p.OtherConditions = append(p.OtherConditions, eqSf)
 					continue
@@ -1887,6 +1895,15 @@ func (p *LogicalJoin) updateEQCond() {
 		// here is for cases like: select (a+1, b*3) not in (select a,b from t2) from t1.
 		adjustKeyForm(lNAKeys, rNAKeys, true)
 	}
+}
+
+// markColumnInOperand returns a copy of a column key marked as an operand of `[not] in (subq)`.
+// Other expressions are returned unchanged, because SetExprColumnInOperand rewrites a function's args in place.
+func markColumnInOperand(expr expression.Expression) expression.Expression {
+	if col, ok := expr.(*expression.Column); ok {
+		return expression.SetExprColumnInOperand(col)
+	}
+	return expr
 }
 
 func isCastWrappedJoinKey(expr expression.Expression, originalCol *expression.Column) bool {

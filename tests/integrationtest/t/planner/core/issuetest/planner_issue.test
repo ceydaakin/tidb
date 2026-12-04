@@ -654,6 +654,21 @@ set @@tidb_opt_join_reorder_threshold=5;
 explain format='plan_tree' select 1 from t1,t2,t3,t4 where t1.a=t2.a and t3.b=t4.b;
 set @@tidb_opt_join_reorder_threshold=default;
 
+# TestIssue74096
+# A null-aware Apply whose IN keys need a cast must keep NULL semantics.
+drop table if exists o, i;
+create table o(k int, a int, d decimal(10,2));
+create table i(k varchar(20), v int);
+insert into o values (-1, 1, -1), (5, 1, 5), (null, 1, null), (7, 2, 7);
+insert into i values ('5', 1), (null, 1), ('9', 2);
+explain format='brief' select o.k not in (select i.k from i where i.v = o.a limit 10) from o;
+select o.k, o.k not in (select i.k from i where i.v = o.a limit 10) from o order by o.k;
+select o.k, o.k not in (select /*+ NO_DECORRELATE() */ i.k from i where i.v = o.a) from o order by o.k;
+select o.k from o where o.k not in (select /*+ NO_DECORRELATE() */ i.k from i where i.v = o.a) order by o.k;
+select o.d, o.d not in (select i.k from i where i.v = o.a limit 10) from o order by o.d;
+select o.k, (o.k, o.a) not in (select i.k, i.v from i where i.v = o.a limit 10) from o order by o.k;
+select o.k, o.k not in (select i.k from i where i.v = o.a) from o order by o.k;
+
 # TestLongQueryBindingFromHistory
 # Test that long SQL queries can be used to create bindings from history using plan digest
 # This test verifies the fix for the issue where long queries were truncated in statement summary

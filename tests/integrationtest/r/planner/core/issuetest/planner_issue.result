@@ -1007,6 +1007,57 @@ Projection	root		1->Column
       └─Selection	cop[tikv]		not(isnull(test.t1.a))
         └─TableFullScan	cop[tikv]	table:t1	keep order:false, stats:pseudo
 set @@tidb_opt_join_reorder_threshold=default;
+drop table if exists o, i;
+create table o(k int, a int, d decimal(10,2));
+create table i(k varchar(20), v int);
+insert into o values (-1, 1, -1), (5, 1, 5), (null, 1, null), (7, 2, 7);
+insert into i values ('5', 1), (null, 1), ('9', 2);
+explain format='brief' select o.k not in (select i.k from i where i.v = o.a limit 10) from o;
+id	estRows	task	access object	operator info
+Projection	10000.00	root		Column#14
+└─Apply	10000.00	root		Null-aware anti left outer semi join, left side:Projection, equal:[eq(Column#15, Column#16)]
+  ├─Projection(Build)	10000.00	root		test.o.a, cast(test.o.k, double BINARY)->Column#15
+  │ └─TableReader	10000.00	root		data:TableFullScan
+  │   └─TableFullScan	10000.00	cop[tikv]	table:o	keep order:false, stats:pseudo
+  └─Projection(Probe)	100000.00	root		cast(test.i.k, double BINARY)->Column#16
+    └─Limit	100000.00	root		offset:0, count:10
+      └─TableReader	100000.00	root		data:Limit
+        └─Limit	100000.00	cop[tikv]		offset:0, count:10
+          └─Selection	100000.00	cop[tikv]		eq(test.i.v, test.o.a)
+            └─TableFullScan	100000000.00	cop[tikv]	table:i	keep order:false, stats:pseudo
+select o.k, o.k not in (select i.k from i where i.v = o.a limit 10) from o order by o.k;
+k	o.k not in (select i.k from i where i.v = o.a limit 10)
+NULL	NULL
+-1	NULL
+5	0
+7	1
+select o.k, o.k not in (select /*+ NO_DECORRELATE() */ i.k from i where i.v = o.a) from o order by o.k;
+k	o.k not in (select /*+ NO_DECORRELATE()  i.k from i where i.v = o.a)
+NULL	NULL
+-1	NULL
+5	0
+7	1
+select o.k from o where o.k not in (select /*+ NO_DECORRELATE() */ i.k from i where i.v = o.a) order by o.k;
+k
+7
+select o.d, o.d not in (select i.k from i where i.v = o.a limit 10) from o order by o.d;
+d	o.d not in (select i.k from i where i.v = o.a limit 10)
+NULL	NULL
+-1.00	NULL
+5.00	0
+7.00	1
+select o.k, (o.k, o.a) not in (select i.k, i.v from i where i.v = o.a limit 10) from o order by o.k;
+k	(o.k, o.a) not in (select i.k, i.v from i where i.v = o.a limit 10)
+NULL	NULL
+-1	NULL
+5	0
+7	1
+select o.k, o.k not in (select i.k from i where i.v = o.a) from o order by o.k;
+k	o.k not in (select i.k from i where i.v = o.a)
+NULL	NULL
+-1	NULL
+5	0
+7	1
 set global tidb_enable_stmt_summary = 0;
 drop table if exists long_table_name_just_fill_out_the_plan_and_sql_digest_text_fill;
 create table long_table_name_just_fill_out_the_plan_and_sql_digest_text_fill (
