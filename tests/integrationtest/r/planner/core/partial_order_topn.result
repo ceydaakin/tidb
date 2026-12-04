@@ -579,6 +579,25 @@ TopN	5.00	root		planner__core__partial_order_topn.t_varchar.name, offset:0, coun
   └─TopN(Probe)	5.00	cop[tikv]		planner__core__partial_order_topn.t_varchar.name, offset:0, count:5
     └─TableRowIDScan	10000.00	cop[tikv]	table:t_varchar	keep order:false, stats:pseudo
 set @@tidb_opt_partial_ordered_index_for_topn = DEFAULT;
+drop table if exists t_74126;
+create table t_74126 (b int not null, a int not null, v varchar(20), primary key (b, a) clustered, key t_idx(v(10)));
+set @@tidb_opt_derive_topn = 'ON';
+set @@tidb_opt_partial_ordered_index_for_topn = 'COST';
+explain format = 'brief' select b, a, v from (select b, a, v, row_number() over (partition by b order by v) as rn from t_74126) d where rn <= 2 order by b, a;
+id	estRows	task	access object	operator info
+Sort	1.60	root		planner__core__partial_order_topn.t_74126.b, planner__core__partial_order_topn.t_74126.a
+└─Projection	1.60	root		planner__core__partial_order_topn.t_74126.b, planner__core__partial_order_topn.t_74126.a, planner__core__partial_order_topn.t_74126.v
+  └─Selection	1.60	root		le(Column#6, 2)
+    └─Shuffle	2.00	root		execution info: concurrency:2, data sources:[TableReader]
+      └─Window	2.00	root		row_number()->Column#6 over(partition by planner__core__partial_order_topn.t_74126.b order by planner__core__partial_order_topn.t_74126.v rows between current row and current row)
+        └─Sort	2.00	root		planner__core__partial_order_topn.t_74126.b, planner__core__partial_order_topn.t_74126.v
+          └─ShuffleReceiver	2.00	root		
+            └─TableReader	2.00	root		data:TopN
+              └─TopN	2.00	cop[tikv]		partition by planner__core__partial_order_topn.t_74126.b order by planner__core__partial_order_topn.t_74126.v, offset:0, count:2
+                └─TableFullScan	10000.00	cop[tikv]	table:t_74126	keep order:false, stats:pseudo
+set @@tidb_opt_derive_topn = DEFAULT;
+set @@tidb_opt_partial_ordered_index_for_topn = DEFAULT;
+drop table t_74126;
 set @@tidb_opt_partial_ordered_index_for_topn = 'cost';
 select @@tidb_opt_partial_ordered_index_for_topn;
 @@tidb_opt_partial_ordered_index_for_topn

@@ -491,6 +491,21 @@ explain format='brief' select /*+ no_order_index(t_varchar, idx_name_prefix) */ 
 set @@tidb_opt_partial_ordered_index_for_topn = DEFAULT;
 
 # ==========================================
+# Section 9.4: TopN derived from a window function (PARTITION BY) must not use partial order
+# Issue #74126: a global partial-order Limit dropped whole partitions.
+# Only the plan is checked: the unistore coprocessor ignores TopN partition by.
+# ==========================================
+
+drop table if exists t_74126;
+create table t_74126 (b int not null, a int not null, v varchar(20), primary key (b, a) clustered, key t_idx(v(10)));
+set @@tidb_opt_derive_topn = 'ON';
+set @@tidb_opt_partial_ordered_index_for_topn = 'COST';
+explain format = 'brief' select b, a, v from (select b, a, v, row_number() over (partition by b order by v) as rn from t_74126) d where rn <= 2 order by b, a;
+set @@tidb_opt_derive_topn = DEFAULT;
+set @@tidb_opt_partial_ordered_index_for_topn = DEFAULT;
+drop table t_74126;
+
+# ==========================================
 # Section 10: Case sensitivity of session variable
 # ==========================================
 

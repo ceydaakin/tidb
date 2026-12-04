@@ -401,6 +401,11 @@ func canUsePartialOrder4TopN(lt *logicalop.LogicalTopN) bool {
 	if len(lt.ByItems) == 0 {
 		return false
 	}
+	// A TopN derived from a window function keeps Count rows per partition, but the
+	// partial order Limit/TopN is global and would drop whole partitions.
+	if len(lt.PartitionBy) > 0 {
+		return false
+	}
 
 	return checkPartialOrderPattern(lt.SCtx(), lt.Children()[0])
 }
