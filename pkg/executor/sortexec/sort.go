@@ -786,18 +786,26 @@ func (e *SortExec) initCompareFuncs(ctx expression.EvalContext) error {
 	return nil
 }
 
+// buildKeyColumns must be called after initCompareFuncs. Constant by items are
+// dropped from ByItems and keyCmpFuncs as well, because keyColumns[i],
+// keyCmpFuncs[i] and ByItems[i] are always read together.
 func (e *SortExec) buildKeyColumns() error {
-	e.keyColumns = make([]int, 0, len(e.ByItems))
-	for _, by := range e.ByItems {
+	keyColumns := make([]int, 0, len(e.ByItems))
+	keyCmpFuncs := make([]chunk.CompareFunc, 0, len(e.ByItems))
+	byItems := make([]*plannerutil.ByItems, 0, len(e.ByItems))
+	for i, by := range e.ByItems {
 		switch col := by.Expr.(type) {
 		case *expression.Column:
-			e.keyColumns = append(e.keyColumns, col.Index)
+			keyColumns = append(keyColumns, col.Index)
+			keyCmpFuncs = append(keyCmpFuncs, e.keyCmpFuncs[i])
+			byItems = append(byItems, by)
 		case *expression.Constant:
 			// Ignore constant as constant can not affect the sorted result
 		default:
 			return errors.NewNoStackError("Get unexpected expression")
 		}
 	}
+	e.keyColumns, e.keyCmpFuncs, e.ByItems = keyColumns, keyCmpFuncs, byItems
 	return nil
 }
 

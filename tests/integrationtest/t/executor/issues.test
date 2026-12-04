@@ -796,3 +796,16 @@ DELETE FROM test_62458 PARTITION (p1) WHERE c1 = 15;
 CREATE TABLE test_62457 (c INT) PARTITION BY RANGE (c) (PARTITION p VALUES LESS THAN (10));
 -- error 3146 
 ALTER TABLE test_62457 ADD COLUMN c2 INT AS (JSON_EXTRACT(c, '$.number')) VIRTUAL;
+
+# TestIssue74094 constant ORDER BY item before other items must not misalign sort keys
+drop table if exists t_74094;
+CREATE TABLE t_74094(id INT PRIMARY KEY, a VARCHAR(5));
+INSERT INTO t_74094 VALUES (1, NULL), (2, 'b');
+INSERT INTO mysql.opt_rule_blacklist VALUES ('column_prune');
+ADMIN RELOAD opt_rule_blacklist;
+SELECT a FROM t_74094 ORDER BY NULL, a, id;
+SELECT a FROM t_74094 ORDER BY NULL, a DESC, id;
+SELECT COUNT(*) FROM (SELECT a FROM t_74094 ORDER BY NULL, a, id LIMIT 2) x;
+SELECT a FROM t_74094 ORDER BY NULL, a DESC, id LIMIT 1;
+DELETE FROM mysql.opt_rule_blacklist WHERE name = 'column_prune';
+ADMIN RELOAD opt_rule_blacklist;
