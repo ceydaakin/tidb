@@ -16,6 +16,7 @@ package core
 
 import (
 	"context"
+	"slices"
 
 	"github.com/pingcap/tidb/pkg/expression"
 	"github.com/pingcap/tidb/pkg/parser/ast"
@@ -198,6 +199,85 @@ func substituteExpression(cond expression.Expression, lp base.LogicalPlan, exprT
 }
 
 func (gc *GcSubstituter) substitute(ctx context.Context, lp base.LogicalPlan, exprToColumn ExprColumnMap) base.LogicalPlan {
+	gc.substituteBottomUp(ctx, lp, exprToColumn)
+	return lp
+}
+
+// substituteBottomUp substitutes expressions in lp and its subtree and returns the generated
+// columns of exprToColumn that are null-extended by an outer join inside the subtree while their
+// virtual expression is not NULL for NULL input. Above such a join the hidden column of a
+// null-extended row is NULL instead of f(NULL), so those columns are not substitution targets in
+// lp itself (#74145, e.g. `t2.a IS NULL` above `t1 LEFT JOIN t2`).
+func (gc *GcSubstituter) substituteBottomUp(ctx context.Context, lp base.LogicalPlan, exprToColumn ExprColumnMap) []*expression.Column {
+	var nullExtended []*expression.Column
+	for i, child := range lp.Children() {
+		nullExtended = append(nullExtended, gc.substituteBottomUp(ctx, child, exprToColumn)...)
+		if isNullExtendedChild(lp, i) {
+			nullExtended = append(nullExtended, notNullForNullInputColumns(lp, child.Schema(), exprToColumn)...)
+		}
+	}
+	gc.substituteNode(lp, withoutColumns(exprToColumn, nullExtended))
+	return nullExtended
+}
+
+// isNullExtendedChild reports whether lp is an outer join that null-extends the rows of its idx-th child.
+func isNullExtendedChild(lp base.LogicalPlan, idx int) bool {
+	var join *logicalop.LogicalJoin
+	switch x := lp.(type) {
+	case *logicalop.LogicalJoin:
+		join = x
+	case *logicalop.LogicalApply:
+		join = &x.LogicalJoin
+	default:
+		return false
+	}
+	switch join.JoinType {
+	case base.LeftOuterJoin:
+		return idx == 1
+	case base.RightOuterJoin:
+		return idx == 0
+	case base.FullOuterJoin:
+		return true
+	}
+	return false
+}
+
+// notNullForNullInputColumns returns the generated columns of exprToColumn in schema whose
+// virtual expression does not fold to NULL when all of its columns are NULL.
+func notNullForNullInputColumns(lp base.LogicalPlan, schema *expression.Schema, exprToColumn ExprColumnMap) []*expression.Column {
+	exprCtx := lp.SCtx().GetExprCtx()
+	var cols []*expression.Column
+	for _, col := range exprToColumn {
+		if !schema.Contains(col) {
+			continue
+		}
+		args := expression.NewSchema(expression.ExtractColumns(col.VirtualExpr)...)
+		res, err := expression.EvaluateExprWithNull(exprCtx, args, col.VirtualExpr, false)
+		if con, ok := res.(*expression.Constant); err == nil && ok && con.DeferredExpr == nil && con.ParamMarker == nil && con.Value.IsNull() {
+			continue
+		}
+		cols = append(cols, col)
+	}
+	return cols
+}
+
+func withoutColumns(exprToColumn ExprColumnMap, cols []*expression.Column) ExprColumnMap {
+	if len(cols) == 0 {
+		return exprToColumn
+	}
+	filtered := make(ExprColumnMap, len(exprToColumn))
+	for expr, col := range exprToColumn {
+		if !slices.ContainsFunc(cols, func(c *expression.Column) bool { return c.UniqueID == col.UniqueID }) {
+			filtered[expr] = col
+		}
+	}
+	return filtered
+}
+
+func (*GcSubstituter) substituteNode(lp base.LogicalPlan, exprToColumn ExprColumnMap) {
+	if len(exprToColumn) == 0 {
+		return
+	}
 	var tp types.EvalType
 	ectx := lp.SCtx().GetExprCtx().GetEvalCtx()
 	switch x := lp.(type) {
@@ -235,10 +315,6 @@ func (gc *GcSubstituter) substitute(ctx context.Context, lp base.LogicalPlan, ex
 			}
 		}
 	}
-	for _, child := range lp.Children() {
-		gc.substitute(ctx, child, exprToColumn)
-	}
-	return lp
 }
 
 // Name implements base.LogicalOptRule.<1st> interface.

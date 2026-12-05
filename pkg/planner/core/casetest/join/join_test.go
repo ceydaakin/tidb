@@ -394,6 +394,19 @@ JOIN
 		tk.MustQuery(`select /* issue:66859 */ issue66859_t0.c0 as ref0, issue66859_t1.c0 as ref2
 			from issue66859_t0 left join issue66859_t1 on issue66859_t0.c0 = issue66859_t1.c0
 			where 5 >= issue66859_t0.c0`).Check(testkit.Rows("-1 <nil>"))
+
+		// Issue 74145: above an outer join the hidden column of a null-extended row is NULL, so an
+		// expression that is not NULL for NULL input must not be replaced by it there.
+		tk.MustExec(`drop table if exists issue74145_t1, issue74145_t2`)
+		tk.MustExec(`create table issue74145_t1(id int primary key, k int)`)
+		tk.MustExec(`create table issue74145_t2(id int primary key, k int, a int, key ix0(((a is null))), key ix1((a + 1)))`)
+		tk.MustExec(`insert into issue74145_t1 values (1, null)`)
+		tk.MustQuery(`select (t2.a is null) from issue74145_t1 t1 left join issue74145_t2 t2 on t1.k = t2.k`).Check(testkit.Rows("1"))
+		tk.MustQuery(`select t1.id from issue74145_t1 t1 left join issue74145_t2 t2 on t1.k = t2.k where (t2.a is null) = 1`).Check(testkit.Rows("1"))
+		tk.MustQuery(`select t1.id from issue74145_t2 t2 right join issue74145_t1 t1 on t1.k = t2.k where (t2.a is null) = 1`).Check(testkit.Rows("1"))
+		// An expression that is NULL for NULL input is still substituted, so its index stays usable.
+		tk.MustExec(`insert into issue74145_t2 values (1, 1, 4)`)
+		tk.MustQuery(`explain format='plan_tree' select t1.id from issue74145_t1 t1 left join issue74145_t2 t2 on t1.k = t2.k where t2.a + 1 = 5`).CheckContain("index:ix1")
 	})
 }
 
