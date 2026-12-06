@@ -982,6 +982,27 @@ ORDER BY t1.a, t2.a, t3.a, var`
 		tk.MustQuery("SHOW WARNINGS").Check(testkit.Rows())
 	})
 
+	// issue-74169-union-wildcard-keeps-aliased-tidb-rowid
+	testkit.RunTestUnderCascades(t, func(t *testing.T, tk *testkit.TestKit, cascades, caller string) {
+		resetTestDB(t, tk)
+		tk.MustExec("CREATE TABLE t(a INT)")
+		tk.MustExec("INSERT INTO t VALUES (7)")
+		union := "(SELECT a, _tidb_rowid AS rid FROM t UNION ALL SELECT a, _tidb_rowid AS rid FROM t) AS u"
+		for _, field := range []string{"*", "u.*"} {
+			query := "SELECT /* issue:74169 */ " + field + " FROM " + union
+			tk.MustQuery(query).Check(testkit.Rows("7 1", "7 1"))
+			rs, err := tk.Exec(query)
+			require.NoError(t, err)
+			fields := rs.Fields()
+			require.NoError(t, rs.Close())
+			require.Len(t, fields, 2)
+			require.Equal(t, "a", fields[0].ColumnAsName.O)
+			require.Equal(t, "rid", fields[1].ColumnAsName.O)
+		}
+		// the hidden handle of the derived table itself is still not expanded
+		tk.MustQuery("SELECT /* issue:74169 */ * FROM (SELECT a FROM t UNION ALL SELECT a FROM t) AS u").Check(testkit.Rows("7", "7"))
+	})
+
 	// issue-72560-order-by-null-constant-arithmetic-uses-index-order
 	testkit.RunTestUnderCascades(t, func(t *testing.T, tk *testkit.TestKit, cascades, caller string) {
 		resetTestDB(t, tk)

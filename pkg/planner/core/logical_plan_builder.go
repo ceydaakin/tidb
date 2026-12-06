@@ -2229,10 +2229,17 @@ func (b *PlanBuilder) buildProjection4Union(_ context.Context, u *logicalop.Logi
 		// UNION outputs have no single source table. Masking resolves policy
 		// provenance through each branch instead of the output field names.
 		names = append(names, &types.FieldName{ColName: u.Children()[0].OutputNames()[i].ColName})
+		// An explicitly selected internal column (e.g. `_tidb_rowid AS rid`) is a
+		// public UNION output, so it must not keep the internal ID that wildcard
+		// expansion (unfoldWildStar) uses to skip hidden columns.
+		colID := col.ID
+		if colID == model.ExtraHandleID || colID == model.ExtraPhysTblID || colID == model.ExtraCommitTSID {
+			colID = 0
+		}
 		unionCols = append(unionCols, &expression.Column{
 			RetType:  resultTp,
 			UniqueID: b.ctx.GetSessionVars().AllocPlanColumnID(),
-			ID:       col.ID,
+			ID:       colID,
 		})
 	}
 	u.SetSchema(expression.NewSchema(unionCols...))
