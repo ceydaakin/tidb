@@ -535,6 +535,21 @@ func TestParallelApplyCorrectness(t *testing.T) {
 			tk.MustExec("drop table apply_inner")
 		})
 	}
+
+	// The Apply cache key must keep the outer value's exact bytes: 'a' and 'A'
+	// collide under utf8mb4_general_ci, but the inner predicate compares them
+	// with utf8mb4_bin (issue #74157).
+	tk.MustExec("set tidb_mem_quota_apply_cache=33554432")
+	tk.MustExec("create table co(id int primary key, k varchar(8) collate utf8mb4_general_ci)")
+	tk.MustExec("create table ci(k varchar(8) collate utf8mb4_bin, key(k))")
+	tk.MustExec("insert into co values (1, 'a'), (2, 'A'), (3, 'a'), (4, 'A')")
+	tk.MustExec("insert into ci values ('a')")
+	query := "select co.id from co where exists (select /*+ NO_DECORRELATE() */ 1 from ci where ci.k = co.k) order by co.id"
+	for _, parallel := range []bool{false, true} {
+		tk.MustExec(fmt.Sprintf("set tidb_enable_parallel_apply=%v", parallel))
+		require.Contains(t, fmt.Sprint(tk.MustQuery("explain analyze "+query).Rows()), "cache:ON")
+		tk.MustQuery(query).Check(testkit.Rows("1", "3"))
+	}
 }
 
 func TestParallelApplyCancelInflight(t *testing.T) {

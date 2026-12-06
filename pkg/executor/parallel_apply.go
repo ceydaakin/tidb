@@ -699,7 +699,8 @@ func (e *ParallelNestedLoopApplyExec) fetchAllInners(ctx context.Context, id int
 	for _, col := range e.corCols[id] {
 		*col.Data = e.outerRow[id].GetDatum(col.Index, col.RetType)
 		if e.useCache {
-			key, err = codec.EncodeKey(e.Ctx().GetSessionVars().StmtCtx.TimeZone(), key, *col.Data)
+			// Keep the exact value: collation keys can merge values the inner side distinguishes.
+			key, err = codec.EncodeValue(e.Ctx().GetSessionVars().StmtCtx.TimeZone(), key, *col.Data)
 			err = e.Ctx().GetSessionVars().StmtCtx.HandleError(err)
 			if err != nil {
 				return err

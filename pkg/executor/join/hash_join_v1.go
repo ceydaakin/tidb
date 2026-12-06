@@ -1467,7 +1467,8 @@ func (e *NestedLoopApplyExec) Next(ctx context.Context, req *chunk.Chunk) (err e
 				var key []byte
 				for _, col := range e.OuterSchema {
 					*col.Data = e.outerRow.GetDatum(col.Index, col.RetType)
-					key, err = codec.EncodeKey(e.Ctx().GetSessionVars().StmtCtx.TimeZone(), key, *col.Data)
+					// Keep the exact value: collation keys can merge values the inner side distinguishes.
+					key, err = codec.EncodeValue(e.Ctx().GetSessionVars().StmtCtx.TimeZone(), key, *col.Data)
 					err = e.Ctx().GetSessionVars().StmtCtx.HandleError(err)
 					if err != nil {
 						return err
