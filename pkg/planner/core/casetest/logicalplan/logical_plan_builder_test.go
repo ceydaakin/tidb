@@ -84,5 +84,22 @@ func TestLogicalPlanTypeRegression(t *testing.T) {
 		require.Len(t, rs.Fields(), 1)
 		require.Equal(t, mysql.TypeNewDecimal, rs.Fields()[0].Column.FieldType.GetType())
 		require.NoError(t, rs.Close())
+
+		// issue:74178
+		// union unsigned bigint and unsigned mediumint stays unsigned bigint in either order
+		tk.MustExec("CREATE TABLE t4 ( c1 mediumint unsigned);")
+		tk.MustExec("INSERT INTO t3 (c1) VALUES (11453886605805409154);")
+		tk.MustExec("INSERT INTO t4 (c1) VALUES (5);")
+		for _, query := range []string{
+			"SELECT c1 FROM t3 UNION ALL SELECT c1 FROM t4",
+			"SELECT c1 FROM t4 UNION ALL SELECT c1 FROM t3",
+			"SELECT c1 FROM t3 UNION SELECT c1 FROM t4",
+		} {
+			tk.MustQuery(query).Sort().Check(testkit.Rows("11453886605805409154", "5"))
+			rs, err = tk.Exec(query)
+			require.NoError(t, err)
+			require.Equal(t, "bigint(20) unsigned", rs.Fields()[0].Column.FieldType.InfoSchemaStr(), query)
+			require.NoError(t, rs.Close())
+		}
 	})
 }
