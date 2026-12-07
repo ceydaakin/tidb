@@ -177,11 +177,9 @@ func typeCases() []typeCase {
 		typeCase{"enum", ftOf(mysql.TypeEnum, withElems("z", "a")), enumD("a", 2), enumD("z", 1)},
 		typeCase{"set", ftOf(mysql.TypeSet, withElems("z", "a")), setD("a", 2), setD("z", 1)},
 		typeCase{"bit", ftOf(mysql.TypeBit, withFlen(16)), bitD(1, 2), bitD(2, 2)},
-		// BIT compares on the literal with leading zeros trimmed, so
-		// 256 ("\x01\x00") sorts before 2 ("\x02") even though the
-		// encoded key orders them numerically. This is the pair where
-		// the two relations disagree.
-		typeCase{"bit_multibyte", ftOf(mysql.TypeBit, withFlen(16)), bitD(256, 2), bitD(2, 2)},
+		// BIT compares numerically, like its encoded key, also when the
+		// values have a different number of significant bytes.
+		typeCase{"bit_multibyte", ftOf(mysql.TypeBit, withFlen(16)), bitD(2, 2), bitD(256, 2)},
 		typeCase{"date", ftOf(mysql.TypeDate), timeD(2001, 1, 1, mysql.TypeDate), timeD(2020, 6, 6, mysql.TypeDate)},
 		typeCase{"datetime", ftOf(mysql.TypeDatetime), timeD(2001, 1, 1, mysql.TypeDatetime), timeD(2020, 6, 6, mysql.TypeDatetime)},
 		typeCase{"timestamp", ftOf(mysql.TypeTimestamp), timeD(2001, 1, 1, mysql.TypeTimestamp), timeD(2020, 6, 6, mysql.TypeTimestamp)},
@@ -382,7 +380,7 @@ func TestTopNOrderingMatchesDatumOrder(t *testing.T) {
 	sc := stmtctx.NewStmtCtxWithTimeZone(time.UTC)
 	// The types sortTopNEntries orders by decoded value.
 	orderedByDatum := map[byte]bool{
-		mysql.TypeEnum: true, mysql.TypeSet: true, mysql.TypeBit: true,
+		mysql.TypeEnum: true, mysql.TypeSet: true,
 	}
 	diverges := map[byte]string{} // type -> the case that showed it
 

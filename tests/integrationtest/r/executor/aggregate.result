@@ -2135,6 +2135,12 @@ set tidb_hashagg_final_concurrency = default;
 drop table if exists t74179;
 create table t74179 (c2 bit(27));
 insert into t74179 values (195143),(16759018),(29056724),(133159811),(15343717);
+explain format = 'brief' select max(c2), min(c2) from t74179;
+id	estRows	task	access object	operator info
+HashAgg	1.00	root		funcs:max(Column#6)->Column#4, funcs:min(Column#7)->Column#5
+└─TableReader	1.00	root		data:HashAgg
+  └─HashAgg	1.00	cop[tikv]		funcs:max(executor__aggregate.t74179.c2)->Column#6, funcs:min(executor__aggregate.t74179.c2)->Column#7
+    └─TableFullScan	10000.00	cop[tikv]	table:t74179	keep order:false, stats:pseudo
 select max(c2)+0, min(c2)+0 from t74179;
 max(c2)+0	min(c2)+0
 133159811	195143

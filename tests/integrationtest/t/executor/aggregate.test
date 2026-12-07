@@ -1146,6 +1146,7 @@ set tidb_hashagg_final_concurrency = default;
 drop table if exists t74179;
 create table t74179 (c2 bit(27));
 insert into t74179 values (195143),(16759018),(29056724),(133159811),(15343717);
+explain format = 'brief' select max(c2), min(c2) from t74179;
 select max(c2)+0, min(c2)+0 from t74179;
 select c2+0 from t74179 where c2 < any (select c2 from t74179) order by 1;
 select c2+0 from t74179 where c2 > any (select c2 from t74179) order by 1;

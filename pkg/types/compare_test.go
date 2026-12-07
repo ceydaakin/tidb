@@ -171,6 +171,10 @@ func TestCompareDatum(t *testing.T) {
 		{NewMysqlBitDatum(NewBinaryLiteralFromUint(0x98C6587B, 5)), NewMysqlBitDatum(NewBinaryLiteralFromUint(0x1FA178727, 5)), -1},
 		{NewMysqlBitDatum(NewBinaryLiteralFromUint(0x1FA178727, 5)), NewMysqlBitDatum(NewBinaryLiteralFromUint(0x1FA178727, 5)), 0},
 		{NewMysqlBitDatum(NewBinaryLiteralFromUint(0, 4)), NewMysqlBitDatum(NewBinaryLiteralFromUint(1, 4)), -1},
+		// Hex/bit literals and strings still compare as binary strings.
+		{NewBinaryLiteralDatum(NewBinaryLiteralFromUint(0x0100, -1)), NewBinaryLiteralDatum(NewBinaryLiteralFromUint(0xFF, -1)), -1},
+		{NewMysqlBitDatum(NewBinaryLiteralFromUint(0x0100, 2)), NewBinaryLiteralDatum(NewBinaryLiteralFromUint(0xFF, -1)), -1},
+		{NewBytesDatum([]byte{0x01, 0x00}), NewMysqlBitDatum(NewBinaryLiteralFromUint(0xFF, 1)), -1},
 	}
 	ctx := DefaultStmtNoWarningContext.WithFlags(DefaultStmtFlags.WithIgnoreTruncateErr(true))
 	for i, tt := range cmpTbl {

@@ -1720,9 +1720,7 @@ func flattenSortedTopN(
 // sortTopNEntries orders the flattened stream the way Pass 1 walks it
 // against the bucket stream. That is the encoded byte order, except for
 // ENUM and SET, which encode as their numeric value but compare by
-// element name, and BIT, which encodes numerically but compares as a
-// binary literal with leading zeros trimmed. Those three have to be
-// ordered by their decoded values, with the encoded key as a tie-break
+// element name. Those two have to be ordered by their decoded values, with the encoded key as a tie-break
 // so entries for the same value stay adjacent for the compaction that
 // follows. An index bound is the encoded key itself, so the index path
 // never needs this. TestTopNOrderingMatchesDatumOrder pins the type
@@ -1732,7 +1730,7 @@ func sortTopNEntries(
 ) error {
 	byteOrdered := isIndex
 	switch ft.GetType() {
-	case mysql.TypeEnum, mysql.TypeSet, mysql.TypeBit:
+	case mysql.TypeEnum, mysql.TypeSet:
 	default:
 		byteOrdered = true
 	}
