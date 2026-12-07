@@ -1283,6 +1283,7 @@ func mergeFullTextParserParams(dst, src *ast.FullTextParserSpec) string {
 	CharsetOpt                             "CHARACTER SET option in LOAD DATA"
 	ColumnDef                              "table column definition"
 	ColumnName                             "column name"
+	MaskingColumnName                      "column name starting with the MASKING keyword"
 	ColumnNameOrUserVariable               "column name or user variable"
 	ColumnNameList                         "column name list"
 	ColumnNameOrUserVariableList           "column name or user variable list"
@@ -2662,10 +2663,10 @@ AlterTableSpec:
 			Statistics:  statsSpec,
 		}
 	}
-|	"ADD" "MASKING" Type ColumnOptionListOpt ColumnPosition
+|	"ADD" MaskingColumnName Type ColumnOptionListOpt ColumnPosition
 	{
 		colDef := &ast.ColumnDef{
-			Name:    &ast.ColumnName{Name: ast.NewCIStr("masking")},
+			Name:    $2.(*ast.ColumnName),
 			Tp:      $3.(*types.FieldType),
 			Options: $4.(ast.ColumnOptionList).Options,
 		}
@@ -2680,7 +2681,7 @@ AlterTableSpec:
 			Position:    $5.(*ast.ColumnPosition),
 		}
 	}
-|	"ADD" "MASKING" "SERIAL" ColumnOptionListOpt ColumnPosition
+|	"ADD" MaskingColumnName "SERIAL" ColumnOptionListOpt ColumnPosition
 	{
 		// Keep behavior consistent with `ColumnDef: ColumnName "SERIAL" ...`.
 		tp := types.NewFieldType(mysql.TypeLonglong)
@@ -2688,7 +2689,7 @@ AlterTableSpec:
 		options = append(options, $4.(ast.ColumnOptionList).Options...)
 		tp.AddFlag(mysql.UnsignedFlag)
 		colDef := &ast.ColumnDef{
-			Name:    &ast.ColumnName{Name: ast.NewCIStr("masking")},
+			Name:    $2.(*ast.ColumnName),
 			Tp:      tp,
 			Options: options,
 		}
@@ -2736,12 +2737,12 @@ AlterTableSpec:
 			MaskingPolicyName: ast.NewCIStr($4),
 		}
 	}
-|	"DROP" "MASKING" RestrictOrCascadeOpt
+|	"DROP" MaskingColumnName RestrictOrCascadeOpt
 	{
 		$$ = &ast.AlterTableSpec{
 			IfExists:      false,
 			Tp:            ast.AlterTableDropColumn,
-			OldColumnName: &ast.ColumnName{Name: ast.NewCIStr("masking")},
+			OldColumnName: $2.(*ast.ColumnName),
 		}
 	}
 |	"MODIFY" "MASKING" "POLICY" PolicyName "SET" Identifier "=" Expression
@@ -2756,10 +2757,10 @@ AlterTableSpec:
 			MaskingPolicyExpr: $8,
 		}
 	}
-|	"MODIFY" "MASKING" Type ColumnOptionListOpt ColumnPosition
+|	"MODIFY" MaskingColumnName Type ColumnOptionListOpt ColumnPosition
 	{
 		colDef := &ast.ColumnDef{
-			Name:    &ast.ColumnName{Name: ast.NewCIStr("masking")},
+			Name:    $2.(*ast.ColumnName),
 			Tp:      $3.(*types.FieldType),
 			Options: $4.(ast.ColumnOptionList).Options,
 		}
@@ -2774,7 +2775,7 @@ AlterTableSpec:
 			Position:   $5.(*ast.ColumnPosition),
 		}
 	}
-|	"MODIFY" "MASKING" "SERIAL" ColumnOptionListOpt ColumnPosition
+|	"MODIFY" MaskingColumnName "SERIAL" ColumnOptionListOpt ColumnPosition
 	{
 		// Keep behavior consistent with `ColumnDef: ColumnName "SERIAL" ...`.
 		tp := types.NewFieldType(mysql.TypeLonglong)
@@ -2782,7 +2783,7 @@ AlterTableSpec:
 		options = append(options, $4.(ast.ColumnOptionList).Options...)
 		tp.AddFlag(mysql.UnsignedFlag)
 		colDef := &ast.ColumnDef{
-			Name:    &ast.ColumnName{Name: ast.NewCIStr("masking")},
+			Name:    $2.(*ast.ColumnName),
 			Tp:      tp,
 			Options: options,
 		}
@@ -4009,6 +4010,24 @@ ColumnDef:
 			return 1
 		}
 		$$ = colDef
+	}
+
+// MaskingColumnName is the column name of ALTER TABLE ADD/DROP/MODIFY without
+// COLUMN when it starts with the MASKING keyword. Those specs shift MASKING
+// before ColumnName can be reduced, so the qualified forms must be accepted here
+// too, including a qualifier separated from the dot by whitespace ("masking .c").
+MaskingColumnName:
+	"MASKING"
+	{
+		$$ = &ast.ColumnName{Name: ast.NewCIStr("masking")}
+	}
+|	"MASKING" '.' Identifier
+	{
+		$$ = &ast.ColumnName{Table: ast.NewCIStr($1), Name: ast.NewCIStr($3)}
+	}
+|	"MASKING" '.' Identifier '.' Identifier
+	{
+		$$ = &ast.ColumnName{Schema: ast.NewCIStr($1), Table: ast.NewCIStr($3), Name: ast.NewCIStr($5)}
 	}
 
 ColumnName:
