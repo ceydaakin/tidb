@@ -1010,6 +1010,26 @@ ORDER BY t1.a, t2.a, t3.a, var`
 		tk.MustQuery("execute s using @p").Check(testkit.Rows("1", "2", "3"))
 		tk.MustQuery("select @@last_plan_from_cache").Check(testkit.Rows("1"))
 	})
+
+	// issue-74178-union-bigint-unsigned-mediumint-unsigned-merge-type
+	{
+		tk := prepareSharedTestKit(t)
+		tk.MustExec("create table t1 (c1 bigint unsigned not null primary key)")
+		tk.MustExec("create table t2 (c1 mediumint unsigned not null primary key)")
+		tk.MustExec("insert into t1 values (11453886605805409154)")
+		tk.MustExec("insert into t2 values (5)")
+		for _, query := range []string{
+			"select /* issue:74178 */ c1 from t1 union all select c1 from t2",
+			"select /* issue:74178 */ c1 from t2 union all select c1 from t1",
+			"select /* issue:74178 */ c1 from t1 union select c1 from t2",
+		} {
+			tk.MustQuery(query).Sort().Check(testkit.Rows("11453886605805409154", "5"))
+			rs, err := tk.Exec(query)
+			require.NoError(t, err)
+			require.Equal(t, "bigint(20) unsigned", rs.Fields()[0].Column.FieldType.InfoSchemaStr(), query)
+			require.NoError(t, rs.Close())
+		}
+	}
 }
 
 func TestOnlyFullGroupCantFeelUnaryConstant(t *testing.T) {

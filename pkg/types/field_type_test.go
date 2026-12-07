@@ -298,6 +298,10 @@ func TestAggFieldType(t *testing.T) {
 			require.Equal(t, mysql.TypeVarchar, aggTp.GetType())
 		}
 	}
+
+	// LONGLONG and INT24 merge to LONGLONG in either order, like MySQL's field_types_merge_rules.
+	require.Equal(t, mysql.TypeLonglong, AggFieldType([]*FieldType{NewFieldType(mysql.TypeLonglong), NewFieldType(mysql.TypeInt24)}).GetType())
+	require.Equal(t, mysql.TypeLonglong, AggFieldType([]*FieldType{NewFieldType(mysql.TypeInt24), NewFieldType(mysql.TypeLonglong)}).GetType())
 }
 
 func TestAggFieldTypeForTypeFlag(t *testing.T) {
