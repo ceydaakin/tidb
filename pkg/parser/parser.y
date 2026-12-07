@@ -12822,6 +12822,8 @@ RoleNameString:
 |	"LOWER_CASE"
 |	"GRANULARITY"
 |	"DELIMITER"
+|	"MASKING"
+|	"POLICIES"
 
 RolenameComposed:
 	StringName '@' StringName

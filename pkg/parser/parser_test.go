@@ -1789,6 +1789,8 @@ func TestDBAStmt(t *testing.T) {
 
 		{"set role `role1`", true, "SET ROLE `role1`@`%`"},
 		{"set role standard", true, "SET ROLE `standard`@`%`"},
+		{"set role masking", true, "SET ROLE `masking`@`%`"},
+		{"set role policies", true, "SET ROLE `policies`@`%`"},
 		{"set role auto", false, ""},
 		{"set role `auto`", true, "SET ROLE `auto`@`%`"},
 		{"SET ROLE DEFAULT", true, "SET ROLE DEFAULT"},
@@ -5877,6 +5879,8 @@ func TestPrivilege(t *testing.T) {
 		{"CREATE ROLE role1", true, "CREATE ROLE `role1`@`%`"},
 		{"CREATE ROLE standard", true, "CREATE ROLE `standard`@`%`"},
 		{"CREATE ROLE ngram, multilingual", true, "CREATE ROLE `ngram`@`%`, `multilingual`@`%`"},
+		{"CREATE ROLE masking", true, "CREATE ROLE `masking`@`%`"},
+		{"CREATE ROLE policies, masking", true, "CREATE ROLE `policies`@`%`, `masking`@`%`"},
 		{"CREATE ROLE auto", false, ""},
 		{"CREATE ROLE `auto`", true, "CREATE ROLE `auto`@`%`"},
 		{"CREATE ROLE `role1`@'localhost'", true, "CREATE ROLE `role1`@`localhost`"},
@@ -5947,6 +5951,7 @@ func TestPrivilege(t *testing.T) {
 		{`DROP ROLE 'role'@'localhost', 'role1'@'localhost'`, true, "DROP ROLE `role`@`localhost`, `role1`@`localhost`"},
 		{`DROP ROLE 'administrator', 'developer';`, true, "DROP ROLE `administrator`@`%`, `developer`@`%`"},
 		{"DROP ROLE standard", true, "DROP ROLE `standard`@`%`"},
+		{"DROP ROLE masking, policies", true, "DROP ROLE `masking`@`%`, `policies`@`%`"},
 		{`DROP ROLE IF EXISTS 'role'@'localhost'`, true, "DROP ROLE IF EXISTS `role`@`localhost`"},
 
 		// for grant statement
