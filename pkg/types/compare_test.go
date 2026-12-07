@@ -165,6 +165,12 @@ func TestCompareDatum(t *testing.T) {
 		{MaxValueDatum(), MaxValueDatum(), 0},
 		{Datum{}, MinNotNullDatum(), -1},
 		{MinNotNullDatum(), MaxValueDatum(), -1},
+		// BIT values compare numerically, also when their trimmed lengths differ (issue #74179).
+		{NewMysqlBitDatum(NewBinaryLiteralFromUint(0xFF65AA, 4)), NewMysqlBitDatum(NewBinaryLiteralFromUint(0x07EF0AC3, 4)), -1},
+		{NewMysqlBitDatum(NewBinaryLiteralFromUint(0x02FB37, 4)), NewMysqlBitDatum(NewBinaryLiteralFromUint(0x01BB1AD4, 4)), -1},
+		{NewMysqlBitDatum(NewBinaryLiteralFromUint(0x98C6587B, 5)), NewMysqlBitDatum(NewBinaryLiteralFromUint(0x1FA178727, 5)), -1},
+		{NewMysqlBitDatum(NewBinaryLiteralFromUint(0x1FA178727, 5)), NewMysqlBitDatum(NewBinaryLiteralFromUint(0x1FA178727, 5)), 0},
+		{NewMysqlBitDatum(NewBinaryLiteralFromUint(0, 4)), NewMysqlBitDatum(NewBinaryLiteralFromUint(1, 4)), -1},
 	}
 	ctx := DefaultStmtNoWarningContext.WithFlags(DefaultStmtFlags.WithIgnoreTruncateErr(true))
 	for i, tt := range cmpTbl {

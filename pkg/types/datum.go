@@ -775,6 +775,9 @@ func (d *Datum) Compare(ctx Context, ad *Datum, comparer collate.Collator) (int,
 	case KindMysqlEnum:
 		return d.compareMysqlEnum(ctx, ad.GetMysqlEnum(), comparer)
 	case KindBinaryLiteral, KindMysqlBit:
+		if d.k == KindMysqlBit && ad.k == KindMysqlBit {
+			return d.compareMysqlBit(ad.GetBinaryLiteral4Cmp()), nil
+		}
 		return d.compareBinaryLiteral(ctx, ad.GetBinaryLiteral4Cmp(), comparer)
 	case KindMysqlSet:
 		return d.compareMysqlSet(ctx, ad.GetMysqlSet(), comparer)
@@ -961,6 +964,17 @@ func (d *Datum) compareBinaryLiteral(ctx Context, b BinaryLiteral, comparer coll
 		result, err := d.compareFloat64(ctx, float64(val))
 		return result, errors.Trace(err)
 	}
+}
+
+// compareMysqlBit compares two BIT values as unsigned integers. Both sides have
+// their leading zero bytes trimmed, so a longer value is the larger one; a plain
+// byte comparison would order 0xFF65AA above 0x07EF0AC3.
+func (d *Datum) compareMysqlBit(b BinaryLiteral) int {
+	a := d.GetBinaryLiteral4Cmp()
+	if len(a) != len(b) {
+		return cmp.Compare(len(a), len(b))
+	}
+	return bytes.Compare(a, b)
 }
 
 func (d *Datum) compareMysqlSet(ctx Context, set Set, comparer collate.Collator) (int, error) {

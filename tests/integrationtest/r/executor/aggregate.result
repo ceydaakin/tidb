@@ -2132,3 +2132,28 @@ Error 8129 (HY000): TiDB does not yet support JSON objects with the key length >
 drop table t_json_objectagg;
 set tidb_hashagg_partial_concurrency = default;
 set tidb_hashagg_final_concurrency = default;
+drop table if exists t74179;
+create table t74179 (c2 bit(27));
+insert into t74179 values (195143),(16759018),(29056724),(133159811),(15343717);
+select max(c2)+0, min(c2)+0 from t74179;
+max(c2)+0	min(c2)+0
+133159811	195143
+select c2+0 from t74179 where c2 < any (select c2 from t74179) order by 1;
+c2+0
+195143
+15343717
+16759018
+29056724
+select c2+0 from t74179 where c2 > any (select c2 from t74179) order by 1;
+c2+0
+15343717
+16759018
+29056724
+133159811
+select count(*) from t74179 where c2 > all (select c2 from t74179);
+count(*)
+0
+select count(*) from t74179 where c2 < all (select c2 from t74179);
+count(*)
+0
+drop table t74179;

@@ -1141,3 +1141,14 @@ select /*+ hash_agg() */ count(*), json_objectagg(k, v) from t_json_objectagg wh
 drop table t_json_objectagg;
 set tidb_hashagg_partial_concurrency = default;
 set tidb_hashagg_final_concurrency = default;
+
+# TestIssue74179: MIN/MAX and ANY/ALL over BIT values whose byte lengths differ
+drop table if exists t74179;
+create table t74179 (c2 bit(27));
+insert into t74179 values (195143),(16759018),(29056724),(133159811),(15343717);
+select max(c2)+0, min(c2)+0 from t74179;
+select c2+0 from t74179 where c2 < any (select c2 from t74179) order by 1;
+select c2+0 from t74179 where c2 > any (select c2 from t74179) order by 1;
+select count(*) from t74179 where c2 > all (select c2 from t74179);
+select count(*) from t74179 where c2 < all (select c2 from t74179);
+drop table t74179;
