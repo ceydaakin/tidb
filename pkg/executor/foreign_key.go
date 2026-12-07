@@ -17,6 +17,7 @@ package executor
 import (
 	"bytes"
 	"context"
+	"slices"
 	"strconv"
 	"sync/atomic"
 	"time"
@@ -91,6 +92,10 @@ type FKCascadeExec struct {
 	fkValues [][]types.Datum
 	// new-value-key => UpdatedValuesCouple
 	fkUpdatedValuesMap map[string]*UpdatedValuesCouple
+	// old-value-key => new-value-key, used to order the cascade updates, see orderUpdatedValuesCouples.
+	fkUpdatedOldToNewKey map[string]string
+	// fkUpdatedValuesOrder is the order in which the couples of fkUpdatedValuesMap are cascaded.
+	fkUpdatedValuesOrder []string
 
 	stats *FKCascadeRuntimeStats
 }
@@ -693,16 +698,17 @@ func (b *executorBuilder) buildFKCascadeExec(tbl table.Table, fkCascade *physica
 		fkValuesSet: set.NewStringSet(),
 	}
 	return &FKCascadeExec{
-		b:                  b,
-		fkValueHelper:      helper,
-		plan:               fkCascade,
-		tp:                 fkCascade.Tp,
-		referredFK:         fkCascade.ReferredFK,
-		childTable:         fkCascade.ChildTable.Meta(),
-		fk:                 fkCascade.FK,
-		fkCols:             fkCascade.FKCols,
-		fkIdx:              fkCascade.FKIdx,
-		fkUpdatedValuesMap: make(map[string]*UpdatedValuesCouple),
+		b:                    b,
+		fkValueHelper:        helper,
+		plan:                 fkCascade,
+		tp:                   fkCascade.Tp,
+		referredFK:           fkCascade.ReferredFK,
+		childTable:           fkCascade.ChildTable.Meta(),
+		fk:                   fkCascade.FK,
+		fkCols:               fkCascade.FKCols,
+		fkIdx:                fkCascade.FKIdx,
+		fkUpdatedValuesMap:   make(map[string]*UpdatedValuesCouple),
+		fkUpdatedOldToNewKey: make(map[string]string),
 	}, nil
 }
 
@@ -739,8 +745,14 @@ func (fkc *FKCascadeExec) onUpdateRow(sc *stmtctx.StatementContext, oldRow, newR
 			NewValues: newVals,
 		}
 	}
+	oldValsKey, err := codec.EncodeKey(sc.TimeZone(), nil, oldVals...)
+	err = sc.HandleError(err)
+	if err != nil {
+		return err
+	}
 	couple.OldValuesList = append(couple.OldValuesList, oldVals)
 	fkc.fkUpdatedValuesMap[string(newValsKey)] = couple
+	fkc.fkUpdatedOldToNewKey[string(oldValsKey)] = string(newValsKey)
 	return nil
 }
 
@@ -823,9 +835,20 @@ func (fkc *FKCascadeExec) fetchOnDeleteOrUpdateFKValues() [][]types.Datum {
 }
 
 func (fkc *FKCascadeExec) fetchUpdatedValuesCouple() *UpdatedValuesCouple {
-	for k, couple := range fkc.fkUpdatedValuesMap {
+	if len(fkc.fkUpdatedValuesOrder) == 0 {
+		fkc.fkUpdatedValuesOrder = orderUpdatedValuesCouples(fkc.fkUpdatedValuesMap, fkc.fkUpdatedOldToNewKey)
+		fkc.fkUpdatedOldToNewKey = make(map[string]string)
+	}
+	for len(fkc.fkUpdatedValuesOrder) > 0 {
+		k := fkc.fkUpdatedValuesOrder[0]
+		couple := fkc.fkUpdatedValuesMap[k]
+		if couple == nil {
+			fkc.fkUpdatedValuesOrder = fkc.fkUpdatedValuesOrder[1:]
+			continue
+		}
 		if len(couple.OldValuesList) <= maxHandleFKValueInOneCascade {
 			delete(fkc.fkUpdatedValuesMap, k)
+			fkc.fkUpdatedValuesOrder = fkc.fkUpdatedValuesOrder[1:]
 			return couple
 		}
 		result := &UpdatedValuesCouple{
@@ -836,6 +859,56 @@ func (fkc *FKCascadeExec) fetchUpdatedValuesCouple() *UpdatedValuesCouple {
 		return result
 	}
 	return nil
+}
+
+// orderUpdatedValuesCouples returns the new-value keys of couples in the order in which their cascade updates run.
+// Each cascade update is a separate child statement that reads the writes of the previous ones, so the couple that
+// moves child rows to value v must run after every couple that still reads v as an old value; otherwise those child
+// rows are moved a second time, to another parent (see https://github.com/pingcap/tidb/issues/74267).
+// This is a topological sort of the couples. Couples on a cycle (such as two parent rows swapping their keys) can't be
+// ordered that way; they keep the previous behaviour and are appended at the end.
+func orderUpdatedValuesCouples(couples map[string]*UpdatedValuesCouple, oldToNewKey map[string]string) []string {
+	// An edge from couple A to couple B means A reads, as an old value, the new value that B writes, so A runs first.
+	successors := make(map[string][]string, len(couples))
+	inDegree := make(map[string]int, len(couples))
+	for oldKey, newKey := range oldToNewKey {
+		if oldKey == newKey || couples[oldKey] == nil {
+			continue
+		}
+		successors[newKey] = append(successors[newKey], oldKey)
+		inDegree[oldKey]++
+	}
+	keys := make([]string, 0, len(couples))
+	for k := range couples {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	order := make([]string, 0, len(couples))
+	queue := make([]string, 0, len(couples))
+	for _, k := range keys {
+		if inDegree[k] == 0 {
+			queue = append(queue, k)
+		}
+	}
+	for len(queue) > 0 {
+		k := queue[0]
+		queue = queue[1:]
+		order = append(order, k)
+		for _, next := range successors[k] {
+			inDegree[next]--
+			if inDegree[next] == 0 {
+				queue = append(queue, next)
+			}
+		}
+	}
+	if len(order) < len(keys) {
+		for _, k := range keys {
+			if inDegree[k] > 0 {
+				order = append(order, k)
+			}
+		}
+	}
+	return order
 }
 
 // GenCascadeDeleteAST uses to generate cascade delete ast, export for test.

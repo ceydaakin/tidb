@@ -1913,6 +1913,26 @@ func TestForeignKeyOnUpdateCascade2(t *testing.T) {
 	tk.MustExec("insert into t2 select * from t1")
 	tk.MustExec("update t1 set b=2")
 	tk.MustQuery("select count(*) from t1 join t2 where t1.id=t2.id and t1.b=t2.b").Check(testkit.Rows("32768"))
+
+	// Test renumbering parent keys, every child row must follow its own parent row, see https://github.com/pingcap/tidb/issues/74267.
+	tk.MustExec("drop table if exists t1, t2, t3, t4")
+	tk.MustExec("create table t1 (id int key, name varchar(10));")
+	tk.MustExec("create table t2 (id int key, pid int, index(pid), foreign key (pid) references t1(id) ON UPDATE CASCADE);")
+	tk.MustExec("create table t3 (id int key, a int, b int, unique index(a, b));")
+	tk.MustExec("create table t4 (id int key, a int, b int, index(a, b), foreign key (a, b) references t3(a, b) ON UPDATE CASCADE);")
+	tk.MustExec("insert into t1 select v, concat('p', v) from (with recursive c(v) as (select 1 union all select v+1 from c where v < 20) select v from c) s")
+	tk.MustExec("insert into t2 select id, id from t1")
+	tk.MustExec("insert into t3 select id, id, -id from t1")
+	tk.MustExec("insert into t4 select id, id, -id from t1")
+	movedChildren := "select count(*) from t2 join t1 on t1.id = t2.pid where t1.name <> concat('p', t2.id)"
+	tk.MustExec("update t1 set id = id + 1 order by id desc")
+	tk.MustQuery(movedChildren).Check(testkit.Rows("0"))
+	tk.MustQuery("select count(*) from t2 where pid = id + 1").Check(testkit.Rows("20"))
+	tk.MustExec("update t1 set id = id - 1")
+	tk.MustQuery(movedChildren).Check(testkit.Rows("0"))
+	tk.MustQuery("select count(*) from t2 where pid = id").Check(testkit.Rows("20"))
+	tk.MustExec("update t3 set a = a + 1, b = b - 1 order by a desc")
+	tk.MustQuery("select count(*) from t4 where a = id + 1 and b = -id - 1").Check(testkit.Rows("20"))
 }
 
 func TestDMLExplainAnalyzeFKInfo(t *testing.T) {
