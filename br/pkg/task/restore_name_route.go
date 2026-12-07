@@ -30,6 +30,7 @@ import (
 	"github.com/pingcap/tidb/br/pkg/stream"
 	brutils "github.com/pingcap/tidb/br/pkg/utils"
 	"github.com/pingcap/tidb/pkg/meta/model"
+	"github.com/pingcap/tidb/pkg/parser"
 	"github.com/pingcap/tidb/pkg/parser/ast"
 	"github.com/pingcap/tidb/pkg/util/filter"
 	"go.uber.org/zap"
@@ -246,6 +247,15 @@ func buildRestoreNamePlan(
 			return nil, errors.Annotatef(berrors.ErrInvalidArgument,
 				"restore rename does not support selected table %s.%s with foreign keys", sourceObject.Schema.O, sourceObject.Table.O)
 		}
+		routedSequenceDefault, err := hasRoutedSequenceDefault(router, sourceObject, table.Info)
+		if err != nil {
+			return nil, err
+		}
+		if routedSequenceDefault {
+			return nil, errors.Annotatef(berrors.ErrInvalidArgument,
+				"restore rename does not support selected table %s.%s with sequence default referring to a renamed sequence",
+				sourceObject.Schema.O, sourceObject.Table.O)
+		}
 		sourceDB := databaseByID[table.DB.ID]
 		if sources != nil {
 			if sourceObject.Schema.L != table.DB.Name.L {
@@ -338,6 +348,58 @@ func hasRoutedForeignKey(router *nameroute.Router, sourceObject nameroute.Object
 		}
 	}
 	return false
+}
+
+// hasRoutedSequenceDefault reports whether a column default such as
+// `nextval(db.seq)` refers to a sequence the router renames. Like foreign keys,
+// the default expression is restored verbatim, so it would keep pointing to the
+// old sequence name.
+func hasRoutedSequenceDefault(router *nameroute.Router, sourceObject nameroute.ObjectName, tableInfo *model.TableInfo) (bool, error) {
+	for _, col := range tableInfo.Columns {
+		if !col.DefaultIsExpr {
+			continue
+		}
+		defaultExpr, ok := col.GetDefaultValue().(string)
+		if !ok {
+			continue
+		}
+		stmt, err := parser.New().ParseOneStmt("select "+defaultExpr, "", "")
+		if err != nil {
+			return false, errors.Annotatef(err, "parse default value of column %s.%s.%s",
+				sourceObject.Schema.O, sourceObject.Table.O, col.Name.O)
+		}
+		visitor := &sequenceRefVisitor{}
+		stmt.Accept(visitor)
+		for _, seq := range visitor.sequences {
+			seqSchema := seq.Schema
+			if seqSchema.O == "" {
+				seqSchema = sourceObject.Schema
+			}
+			targetSchema, targetTable, _ := router.Route(seqSchema, seq.Name)
+			if targetSchema.L != seqSchema.L || targetTable.L != seq.Name.L {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
+}
+
+// sequenceRefVisitor collects the sequence names referenced by NEXTVAL calls.
+type sequenceRefVisitor struct {
+	sequences []*ast.TableName
+}
+
+func (v *sequenceRefVisitor) Enter(n ast.Node) (ast.Node, bool) {
+	if fn, ok := n.(*ast.FuncCallExpr); ok && fn.FnName.L == ast.NextVal && len(fn.Args) == 1 {
+		if name, ok := fn.Args[0].(*ast.TableNameExpr); ok && name.Name != nil {
+			v.sequences = append(v.sequences, name.Name)
+		}
+	}
+	return n, false
+}
+
+func (*sequenceRefVisitor) Leave(n ast.Node) (ast.Node, bool) {
+	return n, true
 }
 
 func buildPiTRRestoreNameSources(

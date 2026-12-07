@@ -517,6 +517,45 @@ func TestBuildRestoreNamePlanChecksSnapshotDependencies(t *testing.T) {
 	require.NoError(t, err)
 	_, err = buildRestoreNamePlan(router, []*metautil.Database{db}, db.Tables, nil)
 	require.ErrorContains(t, err, "selected table source.child with foreign keys")
+
+	// A column default keeps its sequence reference verbatim as well, so a
+	// route affecting the referenced sequence is rejected (#74228).
+	seq := &metautil.Table{DB: db.Info, Info: &model.TableInfo{
+		ID: 13, Name: ast.NewCIStr("seq"), Sequence: &model.SequenceInfo{},
+	}}
+	user := &metautil.Table{DB: db.Info, Info: &model.TableInfo{
+		ID:   14,
+		Name: ast.NewCIStr("user"),
+		Columns: []*model.ColumnInfo{{
+			Name:          ast.NewCIStr("id"),
+			DefaultValue:  "nextval(`source`.`seq`)",
+			DefaultIsExpr: true,
+		}},
+	}}
+	db.Tables = []*metautil.Table{seq, user}
+	for _, testCase := range []struct {
+		rule       string
+		defaultVal string
+		rejected   bool
+	}{
+		{rule: "source.seq:source.seq_copy", defaultVal: "nextval(`source`.`seq`)", rejected: true},
+		{rule: "source.seq:source.seq_copy", defaultVal: "nextval(`seq`)", rejected: true},
+		{rule: "source:target", defaultVal: "nextval(`source`.`seq`)", rejected: true},
+		{rule: "source.user:source.user_copy", defaultVal: "nextval(`source`.`seq`)", rejected: false},
+		{rule: "source.user:target.user", defaultVal: "nextval(`source`.`seq`)", rejected: false},
+		{rule: "source.seq:source.seq_copy", defaultVal: "uuid()", rejected: false},
+		{rule: "source.seq:source.seq_copy", defaultVal: "date_format(now(), _utf8mb4'%Y-%m')", rejected: false},
+	} {
+		user.Info.Columns[0].DefaultValue = testCase.defaultVal
+		router, err = nameroute.Parse([]string{testCase.rule})
+		require.NoError(t, err)
+		_, err = buildRestoreNamePlan(router, []*metautil.Database{db}, db.Tables, nil)
+		if testCase.rejected {
+			require.ErrorContains(t, err, "selected table source.user with sequence default", testCase.rule)
+		} else {
+			require.NoError(t, err, testCase.rule)
+		}
+	}
 }
 
 func TestHasRoutedForeignKey(t *testing.T) {
