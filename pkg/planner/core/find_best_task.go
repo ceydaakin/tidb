@@ -52,6 +52,7 @@ import (
 	tidbutil "github.com/pingcap/tidb/pkg/util"
 	"github.com/pingcap/tidb/pkg/util/chunk"
 	"github.com/pingcap/tidb/pkg/util/codec"
+	"github.com/pingcap/tidb/pkg/util/collate"
 	h "github.com/pingcap/tidb/pkg/util/hint"
 	"github.com/pingcap/tidb/pkg/util/intest"
 	"github.com/pingcap/tidb/pkg/util/logutil"
@@ -1415,6 +1416,9 @@ func matchPartialOrderProperty(path *util.AccessPath, partialOrderInfo *property
 			if i != indexColCount-1 {
 				return emptyResult
 			}
+			if !isPrefixOrderPreservingCollation(idxCol.GetStaticType().GetCollate()) {
+				return emptyResult
+			}
 			// Encountered a prefix index column.
 			// This prefix index column can provide partial order, but subsequent columns cannot match.
 			return property.PartialOrderMatchResult{
@@ -1426,6 +1430,20 @@ func matchPartialOrderProperty(path *util.AccessPath, partialOrderInfo *property
 	}
 
 	return emptyResult
+}
+
+// isPrefixOrderPreservingCollation reports whether, under the collation, ordering
+// values by the sort key of their first N characters never contradicts ordering
+// them by the sort key of the whole value. The partial order TopN relies on this
+// when it stops reading a prefix index. It holds when every character maps to
+// exactly one weight. UCA collations (utf8mb4_0900_ai_ci, utf8mb4_unicode_ci)
+// break it: 'Æ' sorts as 'ae', so the prefix 'Æ' sorts after the prefix 'A' while
+// 'Æble' sorts before 'Af'. See https://github.com/pingcap/tidb/issues/74268.
+func isPrefixOrderPreservingCollation(collation string) bool {
+	if !collate.NewCollationEnabled() || collate.IsBinCollation(collation) {
+		return true
+	}
+	return collation == "utf8mb4_general_ci" || collation == "utf8_general_ci"
 }
 
 // GroupRangesByCols groups the ranges by the values of the columns specified by groupByColIdxs.

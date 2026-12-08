@@ -530,6 +530,32 @@ set @@tidb_opt_partial_ordered_index_for_topn = DEFAULT;
 select @@tidb_opt_partial_ordered_index_for_topn;
 
 # ==========================================
+# Collations whose prefix keys do not keep the full-value order (#74268)
+# ==========================================
+# Under utf8mb4_0900_ai_ci / utf8mb4_unicode_ci 'Æ' sorts as 'ae' and 'ß' as 'ss',
+# so ordering by the prefix key is not the full-value order and the partial order
+# TopN must not be used. general_ci (one weight per character) still uses it.
+drop table if exists t_coll_0900, t_coll_unicode, t_coll_general;
+create table t_coll_0900 (id int primary key, name varchar(20) collate utf8mb4_0900_ai_ci, key iname (name(1)));
+create table t_coll_unicode (id int primary key, name varchar(20) collate utf8mb4_unicode_ci, key iname (name(1)));
+create table t_coll_general (id int primary key, name varchar(20) collate utf8mb4_general_ci, key iname (name(1)));
+insert into t_coll_0900 values (1, 'Af'), (2, 'Æble'), (3, 'Bo'), (4, 'sz'), (5, 'ßa');
+insert into t_coll_unicode values (1, 'Af'), (2, 'Æble'), (3, 'Bo'), (4, 'sz'), (5, 'ßa');
+insert into t_coll_general values (1, 'Bb'), (2, 'aa'), (3, 'Co'), (4, 'tz'), (5, 'Sa');
+set @@tidb_opt_partial_ordered_index_for_topn = 'COST';
+explain format='brief' select id, name from t_coll_0900 force index (iname) order by name limit 1;
+select id, name from t_coll_0900 force index (iname) order by name limit 1;
+select id, name from t_coll_0900 force index (iname) where name >= 's' order by name limit 1;
+explain format='brief' select id, name from t_coll_unicode force index (iname) order by name limit 1;
+select id, name from t_coll_unicode force index (iname) order by name limit 1;
+select id, name from t_coll_unicode force index (iname) where name >= 's' order by name limit 1;
+explain format='brief' select id, name from t_coll_general force index (iname) order by name limit 1;
+select id, name from t_coll_general force index (iname) order by name limit 1;
+select id, name from t_coll_general force index (iname) where name >= 's' order by name limit 1;
+set @@tidb_opt_partial_ordered_index_for_topn = DEFAULT;
+drop table if exists t_coll_0900, t_coll_unicode, t_coll_general;
+
+# ==========================================
 # Cleanup
 # ==========================================
 
