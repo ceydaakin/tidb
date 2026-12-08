@@ -17,6 +17,7 @@ package executor
 import (
 	"bytes"
 	"context"
+	"slices"
 	"strconv"
 	"sync/atomic"
 	"time"
@@ -711,6 +712,10 @@ func (fkc *FKCascadeExec) onDeleteRow(sc *stmtctx.StatementContext, row []types.
 	if err != nil || len(vals) == 0 {
 		return err
 	}
+	vals, ok := fkc.toChildMemberValues(vals)
+	if !ok {
+		return nil
+	}
 	fkc.fkValues = append(fkc.fkValues, vals)
 	return nil
 }
@@ -720,6 +725,10 @@ func (fkc *FKCascadeExec) onUpdateRow(sc *stmtctx.StatementContext, oldRow, newR
 	if err != nil || len(oldVals) == 0 {
 		return err
 	}
+	oldVals, ok := fkc.toChildMemberValues(oldVals)
+	if !ok {
+		return nil
+	}
 	if ast.ReferOptionType(fkc.fk.OnUpdate) == ast.ReferOptionSetNull {
 		fkc.fkValues = append(fkc.fkValues, oldVals)
 		return nil
@@ -727,6 +736,9 @@ func (fkc *FKCascadeExec) onUpdateRow(sc *stmtctx.StatementContext, oldRow, newR
 	newVals, err := fkc.fetchFKValues(newRow)
 	if err != nil {
 		return err
+	}
+	if childVals, ok := fkc.toChildMemberValues(newVals); ok {
+		newVals = childVals
 	}
 	newValsKey, err := codec.EncodeKey(sc.TimeZone(), nil, newVals...)
 	err = sc.HandleError(err)
@@ -742,6 +754,45 @@ func (fkc *FKCascadeExec) onUpdateRow(sc *stmtctx.StatementContext, oldRow, newR
 	couple.OldValuesList = append(couple.OldValuesList, oldVals)
 	fkc.fkUpdatedValuesMap[string(newValsKey)] = couple
 	return nil
+}
+
+// toChildMemberValues maps parent ENUM/SET values to the child column's members
+// with the same member index. The foreign key check matches ENUM/SET values by
+// member index (index keys encode the index), while the generated cascade
+// statement compares the child column with a constant by member name, so the
+// two only agree when the constant already carries the child's member names.
+// It returns false when a value's index has no member in the child column, so no
+// child row can reference it.
+func (fkc *FKCascadeExec) toChildMemberValues(vals []types.Datum) ([]types.Datum, bool) {
+	var childVals []types.Datum
+	for i, val := range vals {
+		col := fkc.fkCols[i]
+		var childVal types.Datum
+		switch val.Kind() {
+		case types.KindMysqlEnum:
+			e, err := types.ParseEnumValue(col.GetElems(), val.GetMysqlEnum().Value)
+			if err != nil {
+				return nil, false
+			}
+			childVal.SetMysqlEnum(e, col.GetCollate())
+		case types.KindMysqlSet:
+			s, err := types.ParseSetValue(col.GetElems(), val.GetMysqlSet().Value)
+			if err != nil {
+				return nil, false
+			}
+			childVal.SetMysqlSet(s, col.GetCollate())
+		default:
+			continue
+		}
+		if childVals == nil {
+			childVals = slices.Clone(vals)
+		}
+		childVals[i] = childVal
+	}
+	if childVals == nil {
+		return vals, true
+	}
+	return childVals, true
 }
 
 func (fkc *FKCascadeExec) buildExecutor(ctx context.Context) (exec.Executor, error) {

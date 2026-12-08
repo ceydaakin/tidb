@@ -2629,3 +2629,67 @@ func TestLockKeysInInsertIgnore(t *testing.T) {
 	tk.MustQuery("SELECT * FROM t1").Check(testkit.Rows("1"))
 	tk.MustQuery("SELECT * FROM t2").Check(testkit.Rows("1"))
 }
+
+// TestForeignKeyCascadeEnumSetByMemberIndex covers issue #74271: the foreign key
+// check matches ENUM/SET values by member index (keys encode the index), so the
+// cascade must pick the child rows by member index as well, not by member name.
+func TestForeignKeyCascadeEnumSetByMemberIndex(t *testing.T) {
+	store := testkit.CreateMockStore(t)
+	tk := testkit.NewTestKit(t, store)
+	tk.MustExec("use test")
+	tk.MustExec("set @@foreign_key_checks=1")
+
+	prepare := func(childCol, onClause string) {
+		tk.MustExec("drop table if exists orders, status")
+		tk.MustExec("create table status (code enum('new','paid','shipped') primary key, label varchar(10))")
+		tk.MustExec("create table orders (id int primary key, st " + childCol + ", key (st), foreign key fk (st) references status (code) " + onClause + ")")
+		tk.MustExec("insert into status values ('new', 'first'), ('shipped', 'third')")
+	}
+
+	// Members in another order: 'shipped' (index 1) belongs to parent 'new' (index 1).
+	prepare("enum('shipped','paid','new')", "on delete cascade")
+	tk.MustExec("insert into orders values (1, 'shipped'), (2, 'new')")
+	tk.MustExec("delete from status where code = 'new'")
+	tk.MustQuery("select id, st from orders order by id").Check(testkit.Rows("2 new"))
+	tk.MustGetDBError("insert into orders values (3, 'shipped')", plannererrors.ErrNoReferencedRow2)
+
+	// Members differing only in case.
+	prepare("enum('NEW','PAID','SHIPPED')", "on delete cascade")
+	tk.MustExec("insert into orders values (1, 'NEW'), (2, 'SHIPPED')")
+	tk.MustExec("delete from status where code = 'new'")
+	tk.MustQuery("select id, st from orders order by id").Check(testkit.Rows("2 SHIPPED"))
+
+	prepare("enum('shipped','paid','new')", "on delete set null")
+	tk.MustExec("insert into orders values (1, 'shipped'), (2, 'new')")
+	tk.MustExec("delete from status where code = 'new'")
+	tk.MustQuery("select id, st from orders order by id").Check(testkit.Rows("1 <nil>", "2 new"))
+
+	// ON UPDATE CASCADE copies the parent's new member index ('paid' is index 2 on both sides).
+	prepare("enum('shipped','paid','new')", "on update cascade")
+	tk.MustExec("insert into orders values (1, 'shipped'), (2, 'new')")
+	tk.MustExec("update status set code = 'paid' where code = 'new'")
+	tk.MustQuery("select id, st, st+0 from orders order by id").Check(testkit.Rows("1 paid 2", "2 new 3"))
+
+	prepare("enum('shipped','paid','new')", "on update set null")
+	tk.MustExec("insert into orders values (1, 'shipped'), (2, 'new')")
+	tk.MustExec("update status set code = 'paid' where code = 'new'")
+	tk.MustQuery("select id, st from orders order by id").Check(testkit.Rows("1 <nil>", "2 new"))
+
+	// SET columns: bit 1 is 'a' in the parent and 'c' in the child.
+	tk.MustExec("drop table if exists orders, status")
+	tk.MustExec("create table status (code set('a','b','c') primary key)")
+	tk.MustExec("create table orders (id int primary key, st set('c','b','a'), key (st), foreign key fk (st) references status (code) on delete cascade)")
+	tk.MustExec("insert into status values ('a'), ('c')")
+	tk.MustExec("insert into orders values (1, 'c'), (2, 'a')")
+	tk.MustExec("delete from status where code = 'a'")
+	tk.MustQuery("select id, st from orders order by id").Check(testkit.Rows("2 a"))
+
+	// A parent member index the child cannot hold has no children to cascade to.
+	tk.MustExec("drop table if exists orders, status")
+	tk.MustExec("create table status (code enum('x','y','z') primary key)")
+	tk.MustExec("create table orders (id int primary key, st enum('z','y'), key (st), foreign key fk (st) references status (code) on delete cascade)")
+	tk.MustExec("insert into status values ('x'), ('z')")
+	tk.MustExec("insert into orders values (1, 'z')")
+	tk.MustExec("delete from status where code = 'z'")
+	tk.MustQuery("select id, st from orders order by id").Check(testkit.Rows("1 z"))
+}
