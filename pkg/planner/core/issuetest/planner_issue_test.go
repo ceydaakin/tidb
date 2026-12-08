@@ -906,6 +906,38 @@ ORDER BY field1`).Check(testkit.Rows())
 		tk.MustExec("rollback")
 	}
 
+	// issue-74270-index-join-hash-key-collation
+	{
+		tk := prepareSharedTestKit(t)
+		tk.MustExec("drop table if exists po74270, pi74270, pc74270, qb74270")
+		tk.MustExec("create table po74270 (id int primary key, k int, c varchar(10) collate utf8mb4_bin)")
+		tk.MustExec("create table pi74270 (id int primary key, k int, c varchar(10) collate utf8mb4_general_ci, key ik (k))")
+		tk.MustExec("create table pc74270 (id int primary key, k int, c varchar(10) collate utf8mb4_general_ci, key ikc (k, c))")
+		tk.MustExec("create table qb74270 (id int primary key, k int, c varchar(10) collate utf8mb4_bin, key ik (k))")
+		tk.MustExec("insert into po74270 values (1, 1, 'abc'), (2, 2, 'Abc')")
+		for _, tbl := range []string{"pi74270", "pc74270", "qb74270"} {
+			tk.MustExec("insert into " + tbl + " values (1, 1, 'ABC'), (2, 1, 'abc'), (3, 2, 'abc')")
+		}
+		// utf8mb4_bin = utf8mb4_general_ci compares in utf8mb4_bin: only (1, 2) matches.
+		for _, inner := range []string{"pi74270", "pc74270"} {
+			for _, hint := range []string{"hash_join", "inl_join", "inl_hash_join"} {
+				hintArgs := "(" + inner + ")"
+				if hint == "hash_join" {
+					hintArgs = "(po74270, " + inner + ")"
+				}
+				tk.MustQuery("select /*+ " + hint + hintArgs + " */ po74270.id, " + inner + ".id from po74270 join " + inner +
+					" on po74270.k = " + inner + ".k and po74270.c = " + inner + ".c order by 1, 2").Check(testkit.Rows("1 2"))
+				tk.MustQuery("show warnings").Check(testkit.Rows())
+			}
+		}
+		// An explicit general_ci comparison over a utf8mb4_bin inner column matches case-insensitively.
+		for _, hint := range []string{"hash_join(po74270, qb74270)", "inl_join(qb74270)", "inl_hash_join(qb74270)"} {
+			tk.MustQuery("select /*+ " + hint + " */ po74270.id, qb74270.id from po74270 join qb74270" +
+				" on po74270.k = qb74270.k and po74270.c collate utf8mb4_general_ci = qb74270.c order by 1, 2").Check(testkit.Rows("1 1", "1 2", "2 3"))
+			tk.MustQuery("show warnings").Check(testkit.Rows())
+		}
+	}
+
 	// issue-64854-in-subquery-inside-not-in-list
 	testkit.RunTestUnderCascades(t, func(t *testing.T, tk *testkit.TestKit, cascades, caller string) {
 		resetTestDB(t, tk)

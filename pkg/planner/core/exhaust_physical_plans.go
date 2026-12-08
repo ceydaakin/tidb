@@ -432,6 +432,13 @@ func completePhysicalIndexJoin(physic *physicalop.PhysicalIndexJoin, rt *physica
 					// when it arrives here, we can sure that we got a EQ conditions and each side of them is a bare
 					// column, while we don't know whether each of them comes from the inner or outer, so check it.
 					outerSchema, innerSchema := outerS, innerS
+					// The executor matches hash keys in the inner column's collation, so an EQ evaluated in
+					// another collation (e.g. utf8mb4_bin vs a utf8mb4_general_ci inner column) must stay in
+					// other conditions; please see #74270 for more details.
+					if innerSchema.Contains(rhs) && !expression.JoinKeyCollationCompatible(c, rhs) ||
+						innerSchema.Contains(lhs) && !expression.JoinKeyCollationCompatible(c, lhs) {
+						continue
+					}
 					if outerSchema.Contains(lhs) && innerSchema.Contains(rhs) {
 						outerHashKeys = append(outerHashKeys, lhs) // nozero
 						innerHashKeys = append(innerHashKeys, rhs) // nozero
