@@ -1635,7 +1635,7 @@ func (b *builtinUnixTimestampDecSig) vecEvalDecimal(ctx EvalContext, input *chun
 			if result.IsNull(i) {
 				continue
 			}
-			t, err := timeBuf.GetTime(i).GoTime(getTimeZone(ctx))
+			t, err := timeBuf.GetTime(i).AdjustedGoTime(getTimeZone(ctx))
 			if err != nil {
 				ts[i] = *new(types.MyDecimal)
 				continue

@@ -2270,6 +2270,34 @@ func TestUnixTimestamp(t *testing.T) {
 		require.NoErrorf(t, err, "%+v", test)
 		require.Equalf(t, test.expect, str, "%+v", test)
 	}
+
+	// https://github.com/pingcap/tidb/issues/74274
+	// A local time inside the DST spring-forward gap maps to the transition
+	// instant in both the integer and the decimal signature, like MySQL.
+	loc, err := time.LoadLocation("America/New_York")
+	require.NoError(t, err)
+	ctx.ResetSessionAndStmtTimeZone(loc)
+	gapTests := []struct {
+		input      string
+		expectKind byte
+		expect     string
+	}{
+		{"2026-03-08 02:30:00", types.KindInt64, "1772953200"},
+		{"2026-03-08 02:30:00.500", types.KindMysqlDecimal, "1772953200.000"},
+		{"2026-03-08 01:59:59.999", types.KindMysqlDecimal, "1772953199.999"},
+		{"2026-03-08 03:00:00.250", types.KindMysqlDecimal, "1772953200.250"},
+	}
+	for _, test := range gapTests {
+		resetStmtContext(ctx)
+		f, err := fc.getFunction(ctx, datumsToConstants([]types.Datum{types.NewStringDatum(test.input)}))
+		require.NoErrorf(t, err, "%+v", test)
+		d, err := evalBuiltinFunc(f, ctx, chunk.Row{})
+		require.NoErrorf(t, err, "%+v", test)
+		require.Equalf(t, test.expectKind, d.Kind(), "%+v", test)
+		str, err := d.ToString()
+		require.NoErrorf(t, err, "%+v", test)
+		require.Equalf(t, test.expect, str, "%+v", test)
+	}
 }
 
 func TestDateArithFuncs(t *testing.T) {

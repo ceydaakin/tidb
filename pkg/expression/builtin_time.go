@@ -4556,7 +4556,7 @@ func (b *builtinUnixTimestampDecSig) evalDecimal(ctx EvalContext, row chunk.Row)
 		// Return 0 for invalid date time.
 		return new(types.MyDecimal), isNull, nil
 	}
-	t, err := val.GoTime(getTimeZone(ctx))
+	t, err := val.AdjustedGoTime(getTimeZone(ctx))
 	if err != nil {
 		return new(types.MyDecimal), false, nil
 	}
