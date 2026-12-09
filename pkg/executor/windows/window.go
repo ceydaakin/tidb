@@ -534,7 +534,10 @@ type rangeFrameWindowProcessor struct {
 	orderByCols     []*expression.Column
 	// expectedCmpResult is used to decide if one value is included in the frame.
 	expectedCmpResult int64
-	memTracker        *windowMemoryTracker
+	// orderByDescs holds the direction of each ORDER BY item. expectedCmpResult follows the
+	// first item, so the comparison of an item with the other direction is negated.
+	orderByDescs []bool
+	memTracker   *windowMemoryTracker
 }
 
 func (p *rangeFrameWindowProcessor) getStartOffset(ctx sessionctx.Context, rows []chunk.Row) (uint64, error) {
@@ -551,6 +554,9 @@ func (p *rangeFrameWindowProcessor) getStartOffset(ctx sessionctx.Context, rows 
 				return 0, err
 			}
 			if res != 0 {
+				if p.orderByDescs[i] != p.orderByDescs[0] {
+					res = -res
+				}
 				break
 			}
 		}
@@ -577,6 +583,9 @@ func (p *rangeFrameWindowProcessor) getEndOffset(ctx sessionctx.Context, rows []
 				return 0, err
 			}
 			if res != 0 {
+				if p.orderByDescs[i] != p.orderByDescs[0] {
+					res = -res
+				}
 				break
 			}
 		}

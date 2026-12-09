@@ -211,6 +211,20 @@ func doTestWindowFunctions(tk *testkit.TestKit) {
 	tk.Session().GetSessionVars().MaxChunkSize = 1
 	tk.MustQuery("select a, row_number() over (partition by a) from t").Sort().
 		Check(testkit.Rows("1 1", "1 2", "2 1", "2 2"))
+
+	// see https://github.com/pingcap/tidb/issues/74275
+	// A RANGE frame bounded by CURRENT ROW must compare each ORDER BY item in its own direction.
+	tk.MustExec("drop table if exists scores")
+	tk.MustExec("create table scores (id int primary key, score int, prize int)")
+	tk.MustExec("insert into scores values (1, 100, 50), (2, 90, 30), (3, 90, 20), (4, 90, 10), (5, 80, 5)")
+	tk.MustQuery("select id, sum(prize) over w, count(*) over w, last_value(id) over w from scores window w as (order by score desc, id) order by id").
+		Check(testkit.Rows("1 50 1 1", "2 80 2 2", "3 100 3 3", "4 110 4 4", "5 115 5 5"))
+	tk.MustQuery("select id, sum(prize) over (order by score, id desc) from scores order by id").
+		Check(testkit.Rows("1 115", "2 65", "3 35", "4 15", "5 5"))
+	tk.MustQuery("select id, sum(prize) over (order by score desc, id range between current row and unbounded following) from scores order by id").
+		Check(testkit.Rows("1 115", "2 65", "3 35", "4 15", "5 5"))
+	tk.MustQuery("select id, sum(prize) over (order by score desc, prize, id desc) from scores order by id").
+		Check(testkit.Rows("1 50", "2 110", "3 80", "4 60", "5 115"))
 }
 
 func TestWindowFunctionsDataReference(t *testing.T) {

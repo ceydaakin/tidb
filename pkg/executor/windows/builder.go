@@ -49,8 +49,10 @@ func Build(sctx sessionctx.Context, v *physicalop.PhysicalWindow, childExec exec
 		groupByItems = append(groupByItems, item.Col)
 	}
 	orderByCols := make([]*expression.Column, 0, len(v.OrderBy))
+	orderByDescs := make([]bool, 0, len(v.OrderBy))
 	for _, item := range v.OrderBy {
 		orderByCols = append(orderByCols, item.Col)
+		orderByDescs = append(orderByDescs, item.Desc)
 	}
 	windowFuncs := make([]aggfuncs.AggFunc, 0, len(v.WindowFuncDescs))
 	partialResults := make([]aggfuncs.PartialResult, 0, len(v.WindowFuncDescs))
@@ -102,6 +104,7 @@ func Build(sctx sessionctx.Context, v *physicalop.PhysicalWindow, childExec exec
 				}
 				exec.orderByCols = orderByCols
 				exec.expectedCmpResult = cmpResult
+				exec.orderByDescs = orderByDescs
 				exec.isRangeFrame = true
 				if err := exec.start.UpdateCompareCols(sctx, exec.orderByCols); err != nil {
 					return nil, err
@@ -141,6 +144,7 @@ func Build(sctx sessionctx.Context, v *physicalop.PhysicalWindow, childExec exec
 			end:               v.Frame.End,
 			orderByCols:       orderByCols,
 			expectedCmpResult: cmpResult,
+			orderByDescs:      orderByDescs,
 			memTracker:        memTracker,
 		}
 		if err := tmpProcessor.start.UpdateCompareCols(sctx, orderByCols); err != nil {

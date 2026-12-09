@@ -72,6 +72,9 @@ type PipelinedWindowExec struct {
 	orderByCols    []*expression.Column
 	// expectedCmpResult is used to decide if one value is included in the frame.
 	expectedCmpResult int64
+	// orderByDescs holds the direction of each ORDER BY item. expectedCmpResult follows the
+	// first item, so the comparison of an item with the other direction is negated.
+	orderByDescs []bool
 
 	// rows keeps rows starting from curStartRow
 	rows                     []chunk.Row
@@ -318,6 +321,9 @@ func (e *PipelinedWindowExec) getStart(ctx sessionctx.Context) (uint64, error) {
 					return 0, err
 				}
 				if res != 0 {
+					if e.orderByDescs[i] != e.orderByDescs[0] {
+						res = -res
+					}
 					break
 				}
 			}
@@ -358,6 +364,9 @@ func (e *PipelinedWindowExec) getEnd(ctx sessionctx.Context) (uint64, error) {
 					return 0, err
 				}
 				if res != 0 {
+					if e.orderByDescs[i] != e.orderByDescs[0] {
+						res = -res
+					}
 					break
 				}
 			}
