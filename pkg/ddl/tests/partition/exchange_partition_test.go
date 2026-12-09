@@ -20,6 +20,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/pingcap/tidb/pkg/errno"
 	"github.com/pingcap/tidb/pkg/testkit"
 	"github.com/pingcap/tidb/pkg/testkit/external"
 	"github.com/stretchr/testify/require"
@@ -310,4 +311,37 @@ func assertMaxForeignKeyAndConstraintID(t *testing.T, tk *testkit.TestKit, name 
 	meta := external.GetTableByName(t, tk, "test", name).Meta()
 	require.Equal(t, fkID, meta.MaxForeignKeyID, name)
 	require.Equal(t, constraintID, meta.MaxConstraintID, name)
+}
+
+// TestIssue74272ExchangePartitionPartialIndex checks that EXCHANGE PARTITION
+// refuses a table whose index is partial while the partitioned table has the
+// full index of the same name. Partitioned tables cannot have partial indexes,
+// so after such an exchange the partition's part of the full index would miss
+// every row outside the condition.
+// See https://github.com/pingcap/tidb/issues/74272.
+func TestIssue74272ExchangePartitionPartialIndex(t *testing.T) {
+	store := testkit.CreateMockStore(t)
+	tk := testkit.NewTestKit(t, store)
+	tk.MustExec("use test")
+
+	tk.MustExec("create table staging (id int, v int, w int, primary key (id, w), key iv (v) where v > 10)")
+	tk.MustExec(`create table events (id int, v int, w int, primary key (id, w), key iv (v))
+		partition by range (w) (partition p0 values less than (100), partition p1 values less than (maxvalue))`)
+	tk.MustExec("insert into staging values (1, 3, 1), (2, 20, 1), (3, 5, 1)")
+	tk.MustGetErrCode("alter table events exchange partition p0 with table staging", errno.ErrTablesDifferentMetadata)
+
+	tk.MustExec("create table staging2 (id int, v int, w int, primary key (id, w), unique key uk (v, w) where v > 10)")
+	tk.MustExec(`create table events2 (id int, v int, w int, primary key (id, w), unique key uk (v, w))
+		partition by range (w) (partition p0 values less than (100), partition p1 values less than (maxvalue))`)
+	tk.MustExec("insert into staging2 values (1, 3, 1), (2, 20, 1)")
+	tk.MustGetErrCode("alter table events2 exchange partition p0 with table staging2", errno.ErrTablesDifferentMetadata)
+
+	// The same tables with a full index still exchange.
+	tk.MustExec("create table staging3 (id int, v int, w int, primary key (id, w), key iv (v))")
+	tk.MustExec(`create table events3 (id int, v int, w int, primary key (id, w), key iv (v))
+		partition by range (w) (partition p0 values less than (100), partition p1 values less than (maxvalue))`)
+	tk.MustExec("insert into staging3 values (1, 3, 1), (2, 20, 1), (3, 5, 1)")
+	tk.MustExec("alter table events3 exchange partition p0 with table staging3")
+	tk.MustQuery("select id from events3 where v = 3").Check(testkit.Rows("1"))
+	tk.MustExec("admin check table events3")
 }

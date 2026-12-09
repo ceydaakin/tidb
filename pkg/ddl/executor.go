@@ -3661,10 +3661,13 @@ func checkTableDefCompatible(source *model.TableInfo, target *model.TableInfo) e
 		if compatIdx == nil {
 			return errors.Trace(dbterror.ErrTablesDifferentMetadata)
 		}
-		// Index type is not compatible
+		// Index type is not compatible. A partial index only holds the rows
+		// matching its condition, so it cannot stand in for a full index (or one
+		// with another condition) of the other table.
 		if sourceIdx.Tp != compatIdx.Tp ||
 			sourceIdx.Unique != compatIdx.Unique ||
-			sourceIdx.Primary != compatIdx.Primary {
+			sourceIdx.Primary != compatIdx.Primary ||
+			sourceIdx.ConditionExprString != compatIdx.ConditionExprString {
 			return errors.Trace(dbterror.ErrTablesDifferentMetadata)
 		}
 		// The index column
