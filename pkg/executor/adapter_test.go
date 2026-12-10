@@ -588,6 +588,14 @@ func TestSlowLogMaxPerSec(t *testing.T) {
 	tk.MustQuery(`show variables like "tidb_slow_log_max_per_sec"`).Check(
 		testkit.Rows("tidb_slow_log_max_per_sec 0"),
 	)
+
+	// A limiter whose burst drifted from its limit (left by interleaved
+	// concurrent updates) must be repaired by setting the same value again.
+	vardef.GlobalSlowLogRateLimiter.SetLimit(2)
+	vardef.GlobalSlowLogRateLimiter.SetBurst(4)
+	tk.MustExec(`set global tidb_slow_log_max_per_sec="2"`)
+	require.Equal(t, 2, vardef.GlobalSlowLogRateLimiter.Burst())
+	tk.MustExec(`set global tidb_slow_log_max_per_sec="0"`)
 }
 
 type compilePanicStmt struct {

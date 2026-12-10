@@ -23,6 +23,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -181,6 +182,9 @@ func getForeignKeyCheckInSharedLockSession(s *SessionVars) (string, error) {
 	}
 	return BoolToOnOff(vardef.DefTiDBForeignKeyCheckInSharedLock), nil
 }
+
+// slowLogRateLimiterMu serializes updates of vardef.GlobalSlowLogRateLimiter.
+var slowLogRateLimiterMu sync.Mutex
 
 // All system variables declared here are ordered by their scopes, which follow the order of scopes below:
 //
@@ -4367,16 +4371,21 @@ var defaultSysVars = []*SysVar{
 		MinValue: 0, MaxValue: 1000000,
 		SetGlobal: func(_ context.Context, sv *SessionVars, s string) error {
 			d := TidbOptInt(s, 0)
-			if d == int(vardef.GlobalSlowLogRateLimiter.Limit()) {
+			// SetLimit and SetBurst lock the limiter separately, so concurrent
+			// updates must be serialized to keep burst equal to limit.
+			slowLogRateLimiterMu.Lock()
+			defer slowLogRateLimiterMu.Unlock()
+			limiter := vardef.GlobalSlowLogRateLimiter
+			if d == int(limiter.Limit()) && d == limiter.Burst() {
 				return nil
 			}
 
 			if d == 0 {
-				vardef.GlobalSlowLogRateLimiter.SetLimit(rate.Inf)
+				limiter.SetLimit(rate.Inf)
 				return nil
 			}
-			vardef.GlobalSlowLogRateLimiter.SetLimit(rate.Limit(d))
-			vardef.GlobalSlowLogRateLimiter.SetBurst(d)
+			limiter.SetLimit(rate.Limit(d))
+			limiter.SetBurst(d)
 			return nil
 		},
 		GetGlobal: func(ctx context.Context, sv *SessionVars) (string, error) {
