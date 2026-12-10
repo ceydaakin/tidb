@@ -982,6 +982,26 @@ ORDER BY t1.a, t2.a, t3.a, var`
 		tk.MustQuery("SHOW WARNINGS").Check(testkit.Rows())
 	})
 
+	// issue-74276-decorrelated-json-agg-over-empty-input-is-null
+	{
+		tk := prepareSharedTestKit(t)
+		tk.MustExec("create table orders (id int primary key, cust varchar(10))")
+		tk.MustExec("create table items (id int primary key, order_id int, sku varchar(10))")
+		tk.MustExec("insert into orders values (1, 'ann'), (2, 'bob'), (3, 'cy')")
+		tk.MustExec("insert into items values (10, 1, 'pen'), (11, 3, 'ink')")
+		// JSON_ARRAYAGG/JSON_OBJECTAGG do not skip NULL inputs, so the aggregation must not be
+		// pulled above the outer join: a NULL-extended row would yield [null] instead of NULL.
+		tk.MustQuery("select o.id, (select json_arrayagg(i.sku) from items i where i.order_id = o.id) from orders o order by o.id").
+			Check(testkit.Rows(`1 ["pen"]`, "2 <nil>", `3 ["ink"]`))
+		tk.MustQuery("select o.id from orders o where (select json_arrayagg(i.sku) from items i where i.order_id = o.id) is null").
+			Check(testkit.Rows("2"))
+		tk.MustQuery("select o.id, (select json_objectagg(i.sku, i.id) from items i where i.order_id = o.id) from orders o order by o.id").
+			Check(testkit.Rows(`1 {"pen": 10}`, "2 <nil>", `3 {"ink": 11}`))
+		// NULL-skipping aggregates keep the pull-up.
+		tk.MustQuery("select o.id, (select group_concat(i.sku) from items i where i.order_id = o.id) from orders o order by o.id").
+			Check(testkit.Rows("1 pen", "2 <nil>", "3 ink"))
+	}
+
 	// issue-72560-order-by-null-constant-arithmetic-uses-index-order
 	testkit.RunTestUnderCascades(t, func(t *testing.T, tk *testkit.TestKit, cascades, caller string) {
 		resetTestDB(t, tk)

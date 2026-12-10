@@ -823,6 +823,12 @@ func (la *LogicalAggregation) CanPullUp() bool {
 		return false
 	}
 	for _, f := range la.AggFuncs {
+		// After the pull-up, an outer row without matches forms a group of one NULL-extended row.
+		// JSON_ARRAYAGG and JSON_OBJECTAGG do not skip NULL inputs, so that group would not
+		// yield the empty-input result (NULL), e.g. [null] instead of NULL.
+		if f.Name == ast.AggFuncJsonArrayagg || f.Name == ast.AggFuncJsonObjectAgg {
+			return false
+		}
 		for _, arg := range f.Args {
 			expr, err := expression.EvaluateExprWithNull(la.SCtx().GetExprCtx(), la.Children()[0].Schema(), arg, true)
 			if err != nil {
