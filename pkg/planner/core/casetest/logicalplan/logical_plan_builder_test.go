@@ -84,5 +84,26 @@ func TestLogicalPlanTypeRegression(t *testing.T) {
 		require.Len(t, rs.Fields(), 1)
 		require.Equal(t, mysql.TypeNewDecimal, rs.Fields()[0].Column.FieldType.GetType())
 		require.NoError(t, rs.Close())
+
+		// issue:74321
+		// union decimal(M,D) and a double without a fixed scale keeps the double unscaled,
+		// so the client prints the double in full instead of rounded to D digits
+		tk.MustExec("CREATE TABLE t4 ( c1 double(10,2));")
+		for _, tc := range []struct {
+			sql     string
+			decimal int
+		}{
+			{"SELECT CAST(2 AS DECIMAL(20,1)) UNION ALL SELECT 1.4761016842173493e308", -1},
+			{"SELECT CAST(2 AS DECIMAL(20,4)) UNION SELECT 1.4761016842173493e308", -1},
+			{"SELECT 1.5e0 UNION ALL SELECT CAST(2 AS DECIMAL(20,6))", -1},
+			{"SELECT CAST(2 AS DECIMAL(20,4)) UNION ALL SELECT c1 FROM t4", 4},
+		} {
+			rs, err = tk.Exec(tc.sql)
+			require.NoError(t, err, tc.sql)
+			require.Len(t, rs.Fields(), 1)
+			require.Equal(t, mysql.TypeDouble, rs.Fields()[0].Column.FieldType.GetType(), tc.sql)
+			require.Equal(t, tc.decimal, rs.Fields()[0].Column.FieldType.GetDecimal(), tc.sql)
+			require.NoError(t, rs.Close())
+		}
 	})
 }

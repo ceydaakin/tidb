@@ -2178,6 +2178,13 @@ func unionJoinFieldType(a, b *types.FieldType) *types.FieldType {
 	} else {
 		resultTp.SetFlenUnderLimit(max(a.GetFlen()-a.GetDecimal(), b.GetFlen()-b.GetDecimal()) + resultTp.GetDecimal())
 	}
+	// Like MySQL, where NOT_FIXED_DEC wins for a REAL result, a float/double arm without a fixed
+	// scale keeps the union column unscaled. Otherwise a DECIMAL(M,D) arm's scale becomes the
+	// display scale of every double in the column (1.4761016842173493e308 printed as 1.5e308).
+	if resultTp.EvalType() == types.ETReal && resultTp.GetDecimal() > 0 &&
+		min(a.GetDecimal(), b.GetDecimal()) == types.UnspecifiedLength {
+		resultTp.SetDecimal(types.UnspecifiedLength)
+	}
 	types.TryToFixFlenOfDatetime(resultTp)
 	if resultTp.EvalType() != types.ETInt && (a.EvalType() == types.ETInt || b.EvalType() == types.ETInt) &&
 		(resultTp.GetFlen() < mysql.MaxIntWidth && resultTp.GetFlen() != types.UnspecifiedLength) {
